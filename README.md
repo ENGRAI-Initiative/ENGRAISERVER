@@ -41,7 +41,8 @@ An average user shouldn't need to learn machine learning to run local LLMs. So i
 curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/scripts/install.sh | sh
 ```
 
-> [!TIP] Verify the downloaded version matches the latest release by pasting this command:
+> [!TIP] 
+> Verify the downloaded version matches the latest release by pasting this command:
 >
 > ```sh
 > engrai-server -h #list all the commands and help guides
