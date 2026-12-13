@@ -33,7 +33,9 @@ An average user shouldn't need to learn machine learning to run local LLMs. So i
 
 ## Quickstart Guide
 
-> [!NOTE] A macOS and Linux desktop app is on the way, so you can run the app without Terminal. Until then, ENGRAISERVER has kept Terminal commands as straightforward and no-nonsense as possible so anyone can run it with ease.
+> [!NOTE]
+>
+> A macOS and Linux desktop app is on the way, so you can run the app without Terminal. Until then, ENGRAISERVER has kept Terminal commands as straightforward and no-nonsense as possible so anyone can run it with ease.
 
 **Download ENGRAISERVER's latest release** directly from GitHub by pasting this into your Terminal for macOS or Linux:
 
