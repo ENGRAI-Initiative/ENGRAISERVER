@@ -42,8 +42,8 @@ def make_bundle(root: Path, *, backend: str = "cpu") -> Path:
         "kernel": {
             "name": "llama.cpp",
             "repository": "https://github.com/ggml-org/llama.cpp.git",
-            "tag": "master-fcac190",
-            "commit": "fcac19079f3f2985fe74ed845f0880e7e9a8030a",
+            "tag": "master-8e821c7",
+            "commit": "8e821c7292c94a291e9b8e8ae4b4bf0debcb0e5b",
             "license": "MIT",
         },
         "build": {

@@ -1,46 +1,64 @@
 #!/usr/bin/env python3
-"""Check release metadata against pyproject.toml before building artifacts."""
+"""Check, or with --write update, every file that repeats the release version.
+
+The version itself is the VERSION line in scripts/release.sh.
+"""
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE = "scripts/release.sh"
+# Each pattern captures the text before the version, then the version itself.
+COPIES = {
+    "pyproject.toml": ("pyproject.toml", r'(\A\[project\]\n(?:(?!\[).*\n)*?version = ")([^"]+)'),
+    "uv.lock": ("uv.lock", r'(^name = "engrai-server"\nversion = ")([^"]+)'),
+    "ui/package.json": ("ui/package.json", r'(\A\{\n(?:  ".*\n)*?  "version": ")([^"]+)'),
+    "ui/package-lock.json": ("ui/package-lock.json", r'(\A\{\n(?:  ".*\n)*?  "version": ")([^"]+)'),
+    "ui/package-lock.json (root package)": (
+        "ui/package-lock.json",
+        r'(^    "": \{\n(?:      ".*\n)*?      "version": ")([^"]+)',
+    ),
+    "Containerfile OCI_VERSION": ("Containerfile", r"(^ARG OCI_VERSION=)(\S+)"),
+}
 
 
-def check_version(root: Path = ROOT, tag: str = "") -> str:
-    expected = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
-    versions = {
-        "uv.lock": next(
-            package["version"]
-            for package in tomllib.loads((root / "uv.lock").read_text())["package"]
-            if package["name"] == "engrai-server"
-        ),
-        "ui/package.json": json.loads((root / "ui/package.json").read_text())["version"],
-    }
-    lock = json.loads((root / "ui/package-lock.json").read_text())
-    versions["ui/package-lock.json"] = lock["version"]
-    versions["ui/package-lock.json (root package)"] = lock["packages"][""]["version"]
-    container = re.search(r"^ARG OCI_VERSION=(\S+)$", (root / "Containerfile").read_text(), re.M)
-    versions["Containerfile OCI_VERSION"] = container.group(1) if container else None
-    errors = [f"{name}: {actual!r}, expected {expected!r}" for name, actual in versions.items() if actual != expected]
-    if tag and tag != f"v{expected}":
-        errors.append(f"release tag: {tag!r}, expected 'v{expected}'")
+def release_version(root: Path = ROOT) -> str:
+    match = re.search(r"^VERSION=(.*)$", (root / SOURCE).read_text(), re.M)
+    version = match.group(1).strip() if match else ""
+    if not re.fullmatch(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}", version):
+        raise ValueError(f"{SOURCE}: VERSION must look like 1.2.3, got {version!r}")
+    return version
+
+
+def check_version(root: Path = ROOT, write: bool = False) -> str:
+    expected = release_version(root)
+    errors = []
+    for name, (path, pattern) in COPIES.items():
+        file = root / path
+        text = file.read_text()
+        match = re.search(pattern, text, re.M)
+        if match is None:
+            errors.append(f"{name}: version entry not found")
+        elif match.group(2) != expected:
+            if write:
+                file.write_text(text[: match.start(2)] + expected + text[match.end(2) :])
+            else:
+                errors.append(f"{name}: {match.group(2)!r}, expected {expected!r}")
     if errors:
-        raise ValueError("Version mismatch:\n" + "\n".join(errors))
+        raise ValueError("Version mismatch (run ./scripts/release.sh):\n" + "\n".join(errors))
     return expected
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", default="", help="Release tag, when building a tagged release")
+    parser.add_argument("--write", action="store_true", help="Copy VERSION into every file")
     args = parser.parse_args()
     try:
-        print(check_version(tag=args.tag))
+        print(check_version(write=args.write))
     except ValueError as exc:
         parser.exit(1, f"{exc}\n")
     return 0

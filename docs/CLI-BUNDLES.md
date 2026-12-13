@@ -3,7 +3,7 @@
 The end-user download is one compressed archive for an OS, architecture, and backend. It includes the executable, its private Python runtime and dependencies, the console and Card Studio, and **both** verified inference engines. Model weights and personal state never ship inside the archive. Python wheels remain available for developers; they are not the end-user installation contract.
 
 ## Availability and Installation
-Pushes to `master`, pull requests targeting `master`, and manual workflow runs build fresh platform archives in GitHub Actions. Pushing a version tag such as `v1.0.0` also attaches the checked archives to a draft GitHub release. Publish that draft after qualification to make it available to the installer; branch pushes do not replace an existing release or update an installed app.
+Pushes to `master`, pull requests targeting `master`, and manual workflow runs build fresh platform archives in GitHub Actions. A push to `master` with a new `VERSION` in `scripts/release.sh` also publishes the checked archives as the latest release. Other pushes do not change what users install.
 
 After publication:
 
@@ -41,7 +41,7 @@ Additional CUDA, ROCm, or Vulkan archives use the same format and require qualif
 The bundled executable locates `runtimes/` beside itself, so moving an extracted bundle is supported. With the default data layout, user-installed runtimes take precedence; otherwise the embedded engine is used. Explicit custom runtime roots remain authoritative, and a corrupt user runtime is reported rather than hidden by fallback. Runtime installs still write to the user's data store, never into the installed program. Application upgrades select a new complete directory.
 
 ## Build and Qualify (Maintainers Only)
-The **Build complete CLI bundles** GitHub Actions workflow runs automatically on pushes to `master`, pull requests targeting `master`, and `v*` tags. It can also be run manually. It checks version consistency, rebuilds the UI with Node.js 22 and the committed npm lockfile, and runs the application tests before building both pinned engines on each host. The CLI packager always rebuilds the UI, checks that every console and Card Studio web file matches the checkout, freezes the Python CLI with PyInstaller, checks runtime receipts after relocating the result, and uploads the complete archives and SHA-256 sidecars as workflow artifacts. Download artifacts from the run for the commit you want to test.
+The **Build complete CLI bundles** GitHub Actions workflow runs automatically on pushes to `master` and pull requests targeting `master`. It can also be run manually. It checks version consistency, rebuilds the UI with Node.js 22 and the committed npm lockfile, and runs the application tests before building both pinned engines on each host. The CLI packager always rebuilds the UI, checks that every console and Card Studio web file matches the checkout, freezes the Python CLI with PyInstaller, checks runtime receipts after relocating the result, and uploads the complete archives and SHA-256 sidecars as workflow artifacts. Download artifacts from the run for the commit you want to test.
 
 CMake progress streams into separate text-engine and image-engine build steps. The Linux archives built on Ubuntu 22.04 are also installed and run on Ubuntu 24.04 runners for both architectures. These checks use fresh user directories, block developer commands from the installed application's PATH, and verify startup, account creation, and saved-card preservation across reinstall. They do not exercise model inference or qualify every Linux distro.
 
@@ -64,20 +64,18 @@ Before publication, test installation with a fresh user data directory and no de
 
 ## Versioning and releasing
 
-`pyproject.toml` defines the application version. The API, CLI, and bundle manifest read the installed package metadata. Keep `ui/package.json`, both root version entries in `ui/package-lock.json`, the application entry in `uv.lock`, and the default `OCI_VERSION` in `Containerfile` aligned. `scripts/check-version.py` rejects mismatches; tagged builds additionally require the tag to equal `v` plus the application version. Native engine versions in `runtime/*.lock.json` identify independently pinned engines and do not change for an application-only release.
+The `VERSION` line in `scripts/release.sh` is the application version. To release:
 
-For the 1.0.0 release, commit and push the version and source changes, then tag that commit:
+1. Change `VERSION` to the new number, such as `1.2.0`.
+2. Run `./scripts/release.sh`. It copies the number into `pyproject.toml`, `uv.lock`, the UI package files, and `Containerfile`.
+3. Commit and push to `master`.
 
-```sh
-uv run --frozen python scripts/check-version.py --tag v1.0.0
-git tag -a v1.0.0 -m "ENGRAISERVER v1.0.0"
-git push origin v1.0.0
-```
+When the version has no published release, that run builds all four platforms, runs the Linux compatibility checks, then creates the `vX.Y.Z` tag and publishes the release as latest. The default installer uses it immediately. Do not create tags or upload files by hand.
 
-After all four platform builds and both Linux compatibility checks pass, the tag workflow verifies the archive checksums and creates or updates the `v1.0.0` draft with all eight assets. An existing empty draft is supported. A rerun may replace draft assets, but the workflow refuses to overwrite a published release. For an existing tag, select that tag when running the workflow manually to rebuild its exact source.
+If any build or check fails, nothing is published. Push a fix with the same `VERSION` and it tries again. Pushes that leave `VERSION` at an already published number only build and test. Published releases are never overwritten; to correct one, release a higher version. Versions must be plain `X.Y.Z`.
 
-Plain `vX.Y.Z` tags are explicitly marked as stable releases, including when an existing draft was previously marked as a prerelease. Tags with preview suffixes remain prereleases. Draft status only means unpublished; it does not mean prerelease. When publishing a stable draft, leave **Set as a pre-release** unchecked and select **Set as the latest release** so the default installer finds it.
+To write release notes ahead of time, create a draft release on GitHub for the new tag; the workflow keeps its text and publishes it. Because publication is automatic, finish the manual checks above before pushing a new `VERSION`.
 
-Review and publish the complete draft after qualification. Keep the filenames unchanged: the installer selects by OS/architecture and backend. The default installer uses GitHub's latest published release; a prerelease is usable through `--version TAG`. Publish all advertised targets together, and verify the public install command before announcing availability. Users update by stopping ENGRAI, rerunning the installer, and restarting it.
+Keep archive filenames unchanged: the installer selects by OS, architecture, and backend. Native engine versions in `runtime/*.lock.json` are pinned independently and do not change for an application-only release.
 
 Build references: [PyInstaller bundles](https://pyinstaller.org/en/stable/operating-mode.html) and [runtime paths](https://pyinstaller.org/en/stable/runtime-information.html).

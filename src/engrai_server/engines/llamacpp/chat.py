@@ -38,6 +38,9 @@ THINK_FORMATS: tuple[tuple[str, str], ...] = (
     ("<|channel>thought", "<channel|>"),
     ("[THINK]", "[/THINK]"),
 )
+# Some GGUFs type these markers as control tokens, which /completion drops from
+# its text. llama-server ignores entries that are not one token in the vocab.
+_PRESERVED_TOKENS = tuple(marker for pair in THINK_FORMATS for marker in pair)
 
 # /completion options forwarded verbatim when a client sends them.
 _SAMPLING_KEYS = frozenset(
@@ -247,7 +250,12 @@ def completion_request(payload: Mapping[str, Any], prompt: str) -> dict[str, Any
         elif response_format.get("type") == "json_object":
             schema = response_format.get("schema")
             body["json_schema"] = schema if isinstance(schema, Mapping) else {"type": "object"}
-    body.update(prompt=prompt, stream=bool(payload.get("stream")), cache_prompt=True)
+    body.update(
+        prompt=prompt,
+        stream=bool(payload.get("stream")),
+        cache_prompt=True,
+        preserved_tokens=list(_PRESERVED_TOKENS),
+    )
     return body
 
 

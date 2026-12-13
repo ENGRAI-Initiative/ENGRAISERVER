@@ -125,6 +125,16 @@ def test_splitter_treats_output_as_reasoning_when_the_prompt_opened_thinking() -
     assert (reasoning, content) == ("plan", "Done")
 
 
+def test_completion_request_preserves_think_markers() -> None:
+    """Qwen4 GGUFs type </think> as a control token, which /completion drops."""
+
+    body = chat.completion_request({"messages": []}, "<|im_start|>assistant\n<think>")
+
+    for start, end in chat.THINK_FORMATS:
+        assert start in body["preserved_tokens"]
+        assert end in body["preserved_tokens"]
+
+
 def test_completion_request_maps_openai_sampling() -> None:
     body = chat.completion_request(
         {
@@ -141,6 +151,7 @@ def test_completion_request_maps_openai_sampling() -> None:
         "PROMPT",
     )
 
+    body.pop("preserved_tokens")
     assert body == {
         "n_predict": 300,
         "repeat_penalty": 1.1,

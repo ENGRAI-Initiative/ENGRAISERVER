@@ -1,10 +1,10 @@
 name: Build complete CLI bundles
 
-# Every mainline change produces fresh artifacts; version tags stage a draft.
+# Every push to master builds and tests. If VERSION in scripts/release.sh has not
+# been released yet, the same run also tags and publishes it.
 on:
   push:
     branches: [master]
-    tags: ['v*']
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -14,12 +14,15 @@ permissions:
 
 concurrency:
   group: cli-bundles-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: true
 
 jobs:
   validate:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -32,10 +35,19 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - name: Install test dependencies
         run: uv sync --frozen --extra dev
-      - name: Check application versions and release tag
+      - name: Check the version and whether it still needs a release
+        id: version
         env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: uv run --frozen python scripts/check-version.py --tag "$RELEASE_TAG"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(uv run --frozen python scripts/check-version.py)"
+          publish=true
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then
+            publish=false
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "$tag: publish=$publish (only applies on master)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the current UI source
         run: ./scripts/build-ui.sh
       - name: Test application and packaging contracts
@@ -135,7 +147,7 @@ jobs:
 
   release:
     needs: [validate, bundle, linux-compatibility]
-    if: ${{ startsWith(github.ref, 'refs/tags/v') && github.event_name != 'pull_request' }}
+    if: ${{ github.ref == 'refs/heads/master' && needs.validate.outputs.publish == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -153,25 +165,27 @@ jobs:
             test -s "engrai-server-${target}.tar.gz"
             sha256sum --check "engrai-server-${target}.tar.gz.sha256"
           done
-      - name: Create or update the version's draft release
+      - name: Tag and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
         run: |
-          prerelease=true
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            prerelease=false
+          if tagged=$(gh api "repos/$GH_REPO/commits/tags/$RELEASE_TAG" --jq .sha) && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "Tag $RELEASE_TAG already points to another commit; choose a new VERSION" >&2
+            exit 1
           fi
+          # Keep notes from a draft written by hand or left by an interrupted run.
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
             if [ "$draft" != true ]; then
-              echo "Refusing to replace assets of published release $RELEASE_TAG" >&2
+              echo "Refusing to replace published release $RELEASE_TAG" >&2
               exit 1
             fi
-            gh release edit "$RELEASE_TAG" --prerelease="$prerelease"
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft \
-              --prerelease="$prerelease" \
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
               --title "ENGRAISERVER $RELEASE_TAG" --generate-notes
           fi
           gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          # Publishing last means users never see a release with missing files.
+          gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --draft=false --prerelease=false --latest

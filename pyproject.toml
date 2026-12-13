@@ -1,6 +1,6 @@
 [project]
 name = "engrai-server"
-version = "1.0.0"
+version = "1.1.0"
 description = "A sovereign, GPU-agnostic host control plane and runtime orchestrator"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -60,6 +60,7 @@ include = [
   "/scripts/install.sh",
   "/scripts/build-cli-bundle.py",
   "/scripts/check-version.py",
+  "/scripts/release.sh",
   "/scripts/cli-entrypoint.py",
   "/scripts/build-runtime.py",
   "/scripts/fetch-engine-sources.py",
