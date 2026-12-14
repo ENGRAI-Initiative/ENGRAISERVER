@@ -6,12 +6,12 @@ ENGRAISERVER and the ENGRAI client apps exist to **simplify local LLM accessibil
 
 The CLI installer downloads a complete platform bundle: ENGRAI, its private Python runtime, the web interface, and both text and image inference engines. You do not need Git, Python, uv, Node.js, or a compiler to just run it at default.
 
-The installer and build workflow are implemented, but release archives still need to be qualified and published. Until then, use the developer-only [source installation](SOURCE-INSTALL.md). See [CLI bundles](CLI-BUNDLES.md) for the release matrix and exact publication requirements.
+Bundles are published for Apple Silicon Macs (Metal), Intel Macs (CPU), and Linux on x86-64 and ARM64 (CPU). The installer picks the right one for your machine. See [CLI bundles](CLI-BUNDLES.md) for installer options, or [source installation](SOURCE-INSTALL.md) for developer setups.
 
-Run this command in the terminal to install the pinned release version:
+Run this command in the terminal to install the latest release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/scripts/install.sh | sh
+curl -fsSL https://get-server.engrai.app/install.sh | sh
 ```
 
 The installer handles file placement and first-time initialization. Open a new terminal if it reports a PATH change. To update, stop the server, rerun the installer, then restart the server. Saved work is preserved.
@@ -49,6 +49,37 @@ Standalone archives embed both runtimes, and a fresh installation discovers them
 
 > [!CAUTION]
 > Private or gated downloads currently need a scoped read token in the server's `HF_TOKEN` environment variable. Put it in the private `gateway.env` file and restart. The token does not enter the browser.
+
+## Run a Hugging Face model in one command
+
+With the server running, open a second terminal:
+
+```bash
+engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M
+```
+
+This downloads the GGUF if needed, saves a profile for it, loads it, and opens a
+chat. Running it again reuses the saved profile, including any changes you made
+in the web interface. The part after `:` is a quantization or an exact filename;
+without it, Q4_K_M is preferred, then Q8_0. Hugging Face page links also work.
+
+To take the steps separately, or to serve the model without opening a chat:
+
+| Command | Download | Load | Chat |
+| --- | :---: | :---: | :---: |
+| `engrai-server pull owner/repo:QUANT` | ✓ | | |
+| `engrai-server load PROFILE` | | ✓ | |
+| `engrai-server chat PROFILE` | | on first message | ✓ |
+| `engrai-server run owner/repo:QUANT --no-chat` | ✓ | ✓ | |
+| `engrai-server run owner/repo:QUANT` | ✓ | ✓ | ✓ |
+
+`pull` prints the profile ID to use with `load` and `chat`.
+
+New profiles use an 8192-token context; pass `--context` to change it or `--name`
+to choose the profile ID. Models are set up for text only; attach a vision
+projector in the web interface. From another machine, `pull` needs the
+administrator credential described below, and `run` also needs the API key
+unless you pass `--no-chat`.
 
 ## Terminal chat and profile control
 

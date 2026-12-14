@@ -16,7 +16,7 @@ spec.loader.exec_module(checker)
 
 @pytest.fixture
 def release_tree(tmp_path):
-    for name in ("scripts/release.sh", "pyproject.toml", "uv.lock", "ui/package.json", "ui/package-lock.json", "Containerfile"):
+    for name in ("scripts/release.sh", "pyproject.toml", "uv.lock", "ui/package.json", "ui/package-lock.json", "Containerfile", ".copr/engrai-server.spec"):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
@@ -47,6 +47,7 @@ def test_changing_version_updates_only_its_copies(release_tree):
     assert changed == {
         "release.sh": 1, "pyproject.toml": 1, "uv.lock": 1,
         "package.json": 1, "package-lock.json": 2, "Containerfile": 1,
+        "engrai-server.spec": 1,
     }
 
 
@@ -57,7 +58,7 @@ def test_invalid_version_is_rejected(release_tree, version):
         checker.check_version(release_tree, write=True)
 
 
-@pytest.mark.parametrize("name", ["pyproject.toml", "uv.lock", "ui/package.json", "ui/package-lock.json", "Containerfile"])
+@pytest.mark.parametrize("name", ["pyproject.toml", "uv.lock", "ui/package.json", "ui/package-lock.json", "Containerfile", ".copr/engrai-server.spec"])
 def test_stale_release_metadata_is_rejected(release_tree, name):
     current = checker.check_version(release_tree)
     path = release_tree / name

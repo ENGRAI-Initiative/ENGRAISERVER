@@ -144,6 +144,9 @@ def test_routes_json_lists_a_saved_profile(
     ]
 
 
-def test_a_subcommand_is_required(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        build_parser().parse_args([])
+def test_no_subcommand_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    output = capsys.readouterr()
+    assert "show this help message" in output.out
+    assert "run the gateway" in output.out
+    assert output.err == ""

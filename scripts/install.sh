@@ -1,18 +1,33 @@
 #!/bin/sh
 # Install a complete ENGRAI CLI release. No Python, Git, uv, or sudo required.
+
+# Colors
+COMMANDS='\033[1;31m'
+TEXT='\033[1;97m'
+WARNING='\033[33m'
+RESET='\033[0m'
+DISCLAIMERS='\033[2;36m'
+FATALERRORS='\033[31m'
+# Plain text when output is redirected, or when the user opts out (no-color.org).
+if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ "${TERM:-dumb}" = dumb ]; then
+    COMMANDS= TEXT= WARNING= RESET= DISCLAIMERS= FATALERRORS=
+fi
+
 set -eu
 
-fail() { printf 'ENGRAI installation failed: %s\n' "$*" >&2; exit 1; }
+fail() {
+    [ -t 2 ] || { FATALERRORS=; RESET=; }
+    printf '%bENGRAI installation failed: %s%b\n' "$FATALERRORS" "$*" "$RESET" >&2
+    exit 1
+}
 usage() {
-    cat <<'EOF'
-Usage: install.sh [--version TAG] [--backend BACKEND] [--prefix DIR]
-                  [--bin-dir DIR] [--no-modify-path]
+    printf '%b\n' "${TEXT}Usage:${RESET} ${COMMANDS}install.sh${RESET} [${COMMANDS}--version${RESET} TAG] [${COMMANDS}--backend${RESET} BACKEND] [${COMMANDS}--prefix${RESET} DIR]
+                  [${COMMANDS}--bin-dir${RESET} DIR] [${COMMANDS}--no-modify-path${RESET}]
 
-Downloads ENGRAI with its text and image engines. Defaults to the latest
+${TEXT}Downloads ENGRAI with its text and image engines.${RESET} Defaults to the latest
 published release, Metal on Apple Silicon, and CPU on other supported hosts.
-Only published platform/backend combinations can be installed.
-Updates replace the app command and preserve all saved data and models.
-EOF
+${DISCLAIMERS}Only published platform/backend combinations can be installed.
+Updates replace the app command and preserve all saved data and models.${RESET}"
 }
 
 release=latest
@@ -74,7 +89,7 @@ base=https://github.com/va-desai-dev/ENGRAISERVER/releases
 if [ "$release" = latest ]; then base="$base/latest/download"
 else base="$base/download/$release"; fi
 download() { curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 "$1" -o "$2"; }
-printf 'Downloading ENGRAI for %s/%s (%s), including text and image engines…\n' "$system" "$arch" "$backend"
+printf '%bDownloading ENGRAI for %s/%s (%s), including text and image engines…%b\n' "$TEXT" "$system" "$arch" "$backend" "$RESET"
 download "$base/$asset.sha256" "$temporary/checksum" || fail "no published $release bundle for $system/$arch/$backend"
 download "$base/$asset" "$temporary/bundle.tar.gz" || fail "could not download the release bundle"
 expected=$(awk 'NR == 1 {print $1}' "$temporary/checksum")
@@ -137,11 +152,13 @@ if [ "$on_path" = 0 ] && [ "$modify_path" = 1 ]; then
         if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then
             printf '\n# ENGRAI CLI\n%s\n' "$path_line" >> "$profile"
         fi
-        printf 'Added ENGRAI to PATH in %s. Open a new terminal to use engrai-server.\n' "$profile"
+        printf '%bAdded ENGRAI to PATH in %s. Open a new terminal to use engrai-server.%b\n' "$WARNING" "$profile" "$RESET"
     fi
 fi
-printf '\nENGRAI is installed. Start it with:\n  '
-if [ "$on_path" = 1 ]; then printf 'engrai-server serve\n'
-else quote "$bin_dir/engrai-server"; printf ' serve\n'; fi
-printf '\nOpen http://127.0.0.1:8400 and choose a model. Both engines are included; model weights download separately.\n'
-printf 'To update, stop ENGRAI, rerun this installer, and start it again. Saved data is preserved.\n'
+printf '\n%bENGRAI is installed. Start it with:%b\n  %b' "$TEXT" "$RESET" "$COMMANDS"
+if [ "$on_path" = 1 ]; then printf 'engrai-server serve'
+else quote "$bin_dir/engrai-server"; printf ' serve'; fi
+printf '%b\n' "$RESET"
+printf '\n%bOpen %bhttp://127.0.0.1:8400%b and choose a model.%b\n' "$TEXT" "$COMMANDS" "$RESET$TEXT" "$RESET"
+printf '%bBoth engines are included; model weights download separately.\n' "$DISCLAIMERS"
+printf 'To update, stop ENGRAI, rerun this installer, and start it again. Saved data is preserved.%b\n' "$RESET"

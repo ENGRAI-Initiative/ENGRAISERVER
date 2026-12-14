@@ -40,7 +40,7 @@ An average user shouldn't need to learn machine learning to run local LLMs. So i
 **Download ENGRAISERVER's latest release** directly from GitHub by pasting this into your Terminal for macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/scripts/install.sh | sh
+curl -fsSL https://get-server.engrai.app/install.sh | sh
 ```
 
 > [!TIP]
@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/sc
 **Launch** the server at localhost:8400 *(default port for ENGRAISERVER)* by running the command below:
 
 ```sh
-engrai-server --serve #launch command on default port
+engrai-server serve #launch command on default port
 ```
 
 **Open your browser** (e.g., Chrome, Safari, Firefox, etc.) and go to [**http://127.0.0.1:8400**](http://127.0.0.1:8400) on the same device to **access ENGRAISERVER's gorgeous and simplified interface**.
@@ -74,14 +74,17 @@ loginctl enable-linger "$USER"
 The first command writes `~/.config/systemd/user/engrai-server.service`, enables it at boot, and starts it now. The second keeps your user services running when nobody is logged in; you only need to run it once after installation.
 
 ## Configuration
-Optionally, you may wish to implement the following quickstart configuration flags for advanced initialization:
+Optionally, you may wish to implement the following quickstart configuration commands for advanced initialization:
 
-| Flag | Purpose | Command |
+| Command | Purpose | Usage |
 | --- | --- | --- |
-| `--serve` | Default launch command | `engrai-server --serve` |
-| `--init` | Creates a new profile again | `engrai-server --init` |
-| `--config` | Access and change settings | `engrai-server --config` |
-| `--routes` | List your saved model files | `engrai-server --preflight` |
+| `serve` | Default launch command | `engrai-server serve` |
+| `pull` | Download a Hugging Face GGUF model and save a profile, without loading it (while the server is running) | `engrai-server pull unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
+| `run` | Download, load, and chat with a Hugging Face GGUF model (while the server is running) | `engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
+| `run --no-chat` | Same as `run`, but serve the model without opening a chat | `engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M --no-chat` |
+| `init` | Create the configuration, settings, and cache directories | `engrai-server init` |
+| `config` | Access and change settings | `engrai-server config` |
+| `routes` | List your saved model routes | `engrai-server routes` |
 
 ## Additional Guides & Links
 

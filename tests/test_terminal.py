@@ -386,3 +386,20 @@ def test_think_command_toggles(capsys):
     chat_command("/think", session, None, SimpleNamespace())
     assert session.show_thinking is False
     assert "hidden" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command,message", [(["load", "alpha"], "Loaded alpha."), (["unload"], "unloaded")])
+def test_lifecycle_without_json(monkeypatch, tmp_path, capsys, command, message):
+    from engrai_server.settings import get_settings
+
+    monkeypatch.setenv("ENGRAI_HOME", str(tmp_path))
+    monkeypatch.setenv("ENGRAI_ADMIN_TOKEN", "admin")
+    real_client = httpx.Client
+    monkeypatch.setattr("engrai_server.terminal.httpx.Client", lambda **kwargs: real_client(
+        **kwargs, transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+    ))
+    try:
+        assert main(command) == 0
+    finally:
+        get_settings.cache_clear()
+    assert message in capsys.readouterr().out

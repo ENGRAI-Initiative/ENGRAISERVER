@@ -21,11 +21,54 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+import shutil
+
 
 from .identity import DISTRIBUTION_NAME, PRODUCT_NAME
 
+_BRAND = "\033[1;31m"
+_RESET = "\033[0m"
+_WHITE = "\033[1;97m"
 
-DESCRIPTION = "Sovereign host control plane and runtime orchestrator."
+_LOGO = r"""
+███████╗███╗   ██╗ ██████╗ ██████╗  █████╗ ██╗███████╗███████╗██████╗ ██╗   ██╗███████╗██████╗ 
+██╔════╝████╗  ██║██╔════╝ ██╔══██╗██╔══██╗██║██╔════╝██╔════╝██╔══██╗██║   ██║██╔════╝██╔══██╗
+█████╗  ██╔██╗ ██║██║  ███╗██████╔╝███████║██║███████╗█████╗  ██████╔╝██║   ██║█████╗  ██████╔╝
+██╔══╝  ██║╚██╗██║██║   ██║██╔══██╗██╔══██║██║╚════██║██╔══╝  ██╔══██╗╚██╗ ██╔╝██╔══╝  ██╔══██╗
+███████╗██║ ╚████║╚██████╔╝██║  ██║██║  ██║██║███████║███████╗██║  ██║ ╚████╔╝ ███████╗██║  ██║
+╚══════╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝╚══════╝╚══════╝╚═╝  ╚═╝  ╚═══╝  ╚══════╝╚═╝  ╚═╝
+""".strip("\n")
+
+
+_COMPACT_LOGO = r"""
+███████╗███╗   ██╗ ██████╗ ██████╗  █████╗ ██╗
+██╔════╝████╗  ██║██╔════╝ ██╔══██╗██╔══██╗██║
+█████╗  ██╔██╗ ██║██║  ███╗██████╔╝███████║██║
+██╔══╝  ██║╚██╗██║██║   ██║██╔══██╗██╔══██║██║
+███████╗██║ ╚████║╚██████╔╝██║  ██║██║  ██║██║
+╚══════╝╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝
+""".strip("\n")
+
+def _render_banner() -> str:
+    cols = shutil.get_terminal_size((120, 24)).columns
+    logo = _LOGO if cols >= 105 else _COMPACT_LOGO
+    subtitle = "Simplified Hosting for Local Inference Models"
+    return f"{_BRAND}{logo}{_RESET}\n\n{_WHITE}{subtitle}{_RESET}\n\n"
+
+BANNER = (
+    _render_banner()
+)
+
+DESCRIPTION = (
+    "\033[2;97mENGRAISERVER © 2026 by the ENGRAI Initiative\033[0m\n"
+    "\033[2;97m──────────────────────────────────────────────────────────────\033[0m\n\n"
+)
+
+TIP = (
+    "\033[1;97mTip:\033[0m\033[3;97m Add a \033[0m\033[2;36m<COMMAND>\033[0m\033[3;97m after \033[1;31mengrai-server\033[0m\033[3;97m "
+    "(for example: \033[1;31mengrai-server serve\033[0m\033[3;97m or \033[1;31mengrai-server chat\033[0m\033[3;97m).\033[0m"
+)
+
 
 # Flag -> environment variable. Settings reads the environment, so this is all
 # the wiring an override needs.
@@ -305,11 +348,52 @@ def command_service_action(args: argparse.Namespace) -> int:
         print(result.stdout, end="")
     return 0
 
+class _StyledHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def _format_action(self, action: argparse.Action) -> str:
+        rendered = super()._format_action(action)
+        # Style option flags (-h, --help, --version) after alignment is calculated
+        if action.option_strings:
+            invocation = ", ".join(action.option_strings)
+            rendered = rendered.replace(invocation, f"\033[1;31m{invocation}\033[0m", 1)
+        # Style subcommand names (serve, init, chat, etc.)
+        if isinstance(action, argparse._SubParsersAction._ChoicesPseudoAction):
+            rendered = rendered.replace(action.dest, f"\033[1;31m{action.dest}\033[0m", 1)
+        # Style every description in bright white italics
+        if action.help and action.help is not argparse.SUPPRESS:
+            rendered = rendered.replace(action.help, f"\033[3;97m{action.help}\033[0m", 1)
+        return rendered
+
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="engrai-server", description=DESCRIPTION)
-    parser.add_argument("--version", action="version", version=f"engrai-server {version()}")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(
+        prog="engrai-server",
+        usage=argparse.SUPPRESS,
+        description=f"{BANNER}{DESCRIPTION}",
+        epilog=TIP,
+        formatter_class=_StyledHelpFormatter,
+        add_help=False,
+        color=False,
+    )
+
+    subparsers = parser.add_subparsers(
+        dest="command",
+        title="commands",
+        metavar="\033[2;36m<COMMAND>\033[0m",
+        required=False,
+    )
+    parser.add_argument(
+         "-h", "--help",
+         action="help",
+         help="show this help message for the list of commands",
+         )
+    
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"engrai-server {version()}",
+        help="check the installed version of your engrai-server package",
+    )
+
 
     def add_shared(sub: argparse.ArgumentParser, *, client: bool = False) -> None:
         # Every override is accepted everywhere, so `config --host 0.0.0.0`
@@ -349,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = subparsers.add_parser(
         "init",
-        help="create the user configuration, data, state, and cache directories",
+        help="create the user configuration, settings, and cache directories",
     )
     init.add_argument("--json", action="store_true")
     add_shared(init)
@@ -359,21 +443,21 @@ def build_parser() -> argparse.ArgumentParser:
         "install",
         help="install the runtime and systemd user service for this Linux user",
     )
-    install.add_argument("--runtime-bundle", help="verified ENGRAI runtime bundle to install")
+    install.add_argument("--runtime-bundle", help="verify the current engrai-server runtime bundle to install")
     install.add_argument("--no-runtime", action="store_true")
     install.add_argument("--force-runtime", action="store_true")
     install.add_argument("--no-enable", action="store_true")
-    install.add_argument("--now", action="store_true", help="start the service immediately")
+    install.add_argument("--now", action="store_true", help="start the engrai-server service immediately")
     install.add_argument("--executable", help=argparse.SUPPRESS)
     add_shared(install)
     install.set_defaults(func=command_install)
 
-    config = subparsers.add_parser("config", help="show effective settings and where they came from")
+    config = subparsers.add_parser("config", help="manage customized configurations and settings")
     config.add_argument("--json", action="store_true")
     add_shared(config)
     config.set_defaults(func=command_config)
 
-    check = subparsers.add_parser("preflight", help="check dependencies and routes")
+    check = subparsers.add_parser("preflight", help="check whether the required dependencies are installed for your hardware if missing")
     check.add_argument("--json", action="store_true")
     add_shared(check)
     check.set_defaults(func=command_preflight)
@@ -396,7 +480,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     runtime_status = runtime_commands.add_parser(
         "status",
-        help="inspect the configured runtime and verify its install receipt",
+        help="inspect the current runtime, its status, and verify its install receipt",
     )
     runtime_status.add_argument(
         "--runtime",
@@ -410,7 +494,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     runtime_install = runtime_commands.add_parser(
         "install",
-        help="verify, install, and activate an ENGRAI runtime bundle",
+        help="install and activate an engrai-server runtime bundle from a .tar.gz or directory",
     )
     runtime_install.add_argument("bundle", help="bundle directory or .tar.gz path")
     runtime_install.add_argument(
@@ -442,10 +526,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw_args = sys.argv[1:] if argv is None else argv
+    if not raw_args or "-h" in raw_args or "--help" in raw_args:
+        print()
+    parser = build_parser()
+    args = parser.parse_args(raw_args)
+    if not args.command:
+        parser.print_help()
+        return 0
     apply_overrides(args)
     return int(args.func(args) or 0)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

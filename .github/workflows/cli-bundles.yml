@@ -189,3 +189,22 @@ jobs:
           # Publishing last means users never see a release with missing files.
           gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" \
             --draft=false --prerelease=false --latest
+
+  copr:
+    # The RPM repackages the published archives, so it can only build after them.
+    # Skipped along with the release job when there is nothing new to publish.
+    needs: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Start the Fedora COPR build
+        env:
+          COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
+        run: |
+          if [ -z "$COPR_WEBHOOK_URL" ]; then
+            echo "::warning::COPR_WEBHOOK_URL is not set; no Fedora package was built"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 60 --output /dev/null \
+            --request POST "$COPR_WEBHOOK_URL"

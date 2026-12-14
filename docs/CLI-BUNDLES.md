@@ -8,7 +8,7 @@ Pushes to `master`, pull requests targeting `master`, and manual workflow runs b
 After publication:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/scripts/install.sh | sh
+curl -fsSL https://get-server.engrai.app/install.sh | sh
 engrai-server serve
 ```
 
@@ -21,7 +21,7 @@ Run the installer again to update, after stopping ENGRAI. Credentials, profiles,
 Options can be passed after `sh -s --`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/va-desai-dev/ENGRAISERVER/master/scripts/install.sh | sh -s -- --version v1.0.0 --backend cpu
+curl -fsSL https://get-server.engrai.app/install.sh | sh -s -- --version v1.0.0 --backend cpu
 ```
 
 Other options: `--prefix /absolute/app/path`, `--bin-dir /absolute/bin/path`, and `--no-modify-path`. Installation never starts a background service. An existing Linux service using the stable launcher picks up the update on restart. Services created from an older source installation must be reinstalled with `engrai-server service install` once to adopt the new launcher.
@@ -67,12 +67,14 @@ Before publication, test installation with a fresh user data directory and no de
 The `VERSION` line in `scripts/release.sh` is the application version. To release:
 
 1. Change `VERSION` to the new number, such as `1.2.0`.
-2. Run `./scripts/release.sh`. It copies the number into `pyproject.toml`, `uv.lock`, the UI package files, and `Containerfile`.
+2. Run `./scripts/release.sh`. It copies the number into `pyproject.toml`, `uv.lock`, the UI package files, `Containerfile`, and the COPR spec. Add a matching `%changelog` entry to `.copr/engrai-server.spec` by hand.
 3. Commit and push to `master`.
 
 When the version has no published release, that run builds all four platforms, runs the Linux compatibility checks, then creates the `vX.Y.Z` tag and publishes the release as latest. The default installer uses it immediately. Do not create tags or upload files by hand.
 
 If any build or check fails, nothing is published. Push a fix with the same `VERSION` and it tries again. Pushes that leave `VERSION` at an already published number only build and test. Published releases are never overwritten; to correct one, release a higher version. Versions must be plain `X.Y.Z`.
+
+After publishing, the `copr` job starts the Fedora package build through the `COPR_WEBHOOK_URL` repository secret. Set it to the project's custom webhook URL, including the package name: `https://copr.fedorainfracloud.org/webhooks/custom/<ID>/<UUID>/engrai-server/`. Treat that URL as a password. Without the secret, the job only warns. The job reports whether COPR accepted the request, not whether the package built, so check the build on COPR. Do not also add COPR's GitHub webhook: it would build on push, before the archives exist.
 
 To write release notes ahead of time, create a draft release on GitHub for the new tag; the workflow keeps its text and publishes it. Because publication is automatic, finish the manual checks above before pushing a new `VERSION`.
 

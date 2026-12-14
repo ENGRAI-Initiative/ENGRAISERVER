@@ -23,6 +23,7 @@ COPIES = {
         r'(^    "": \{\n(?:      ".*\n)*?      "version": ")([^"]+)',
     ),
     "Containerfile OCI_VERSION": ("Containerfile", r"(^ARG OCI_VERSION=)(\S+)"),
+    "COPR RPM spec": (".copr/engrai-server.spec", r"(^Version:\s+)(\S+)"),
 }
 
 

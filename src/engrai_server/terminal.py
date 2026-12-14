@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import sys
 from collections.abc import Iterator
 from typing import Any
@@ -29,14 +30,46 @@ def positive_seconds(value: str) -> float:
     return number
 
 
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return number
+
+
 def add_client_commands(subparsers: Any, add_shared: Any) -> None:
     for name, help_text in (
+        ("pull", "download a Hugging Face GGUF model and save a profile, without loading it"),
+        ("run", "download a Hugging Face GGUF model if needed, load it, and chat"),
         ("load", "load a text profile on the running gateway"),
         ("unload", "unload the gateway's active text profile"),
         ("chat", "chat with a text profile using terminal-local history"),
     ):
         parser = subparsers.add_parser(name, help=help_text)
-        if name != "unload":
+        if name in {"pull", "run"}:
+            parser.add_argument(
+                "model", metavar="MODEL",
+                help="Hugging Face owner/repo[:QUANT or :FILENAME]"
+                + (", or a saved text route ID" if name == "run" else ""),
+            )
+            parser.add_argument("--name", help="route ID for a newly created profile")
+            parser.add_argument(
+                "--context", type=positive_int,
+                help="context window in tokens for a newly created profile (default: 8192)",
+            )
+            if name == "run":
+                parser.add_argument(
+                    "--no-chat", action="store_true",
+                    help="load the model and exit, leaving it served by the gateway",
+                )
+        elif name == "chat" or name == "load":
+            parser.add_argument(
+                "profile",
+                nargs="?",
+                metavar="MODEL",
+                help="saved text route ID (leave blank to pick interactively)",
+            )
+        elif name != "unload":
             parser.add_argument("profile", help="saved text route ID (see routes)")
         parser.add_argument("--url", help="gateway root URL (or ENGRAI_SERVER_URL)")
         parser.add_argument(
@@ -46,7 +79,7 @@ def add_client_commands(subparsers: Any, add_shared: Any) -> None:
             "--timeout", type=positive_seconds, default=600,
             help="HTTP inactivity timeout in seconds (default: 600)",
         )
-        if name == "chat":
+        if name in {"chat", "run"}:
             parser.add_argument("--api-key", help="client API key (or ENGRAI_API_KEY)")
             parser.add_argument("--system", help="system instruction for this chat")
             parser.add_argument("--no-stream", action="store_true", help="print each reply in full")
@@ -54,7 +87,7 @@ def add_client_commands(subparsers: Any, add_shared: Any) -> None:
                 "--hide-thinking", action="store_true",
                 help="do not show the model's reasoning (shown muted by default on a terminal)",
             )
-        else:
+        elif name != "pull":
             parser.add_argument("--json", action="store_true", help="print the gateway response")
         add_shared(parser, client=True)
         parser.set_defaults(func=command_client)
@@ -310,9 +343,70 @@ def chat_command(line: str, session: ChatSession, client: httpx.Client, args: ar
         print("Unknown command or arguments. Use /help.", file=sys.stderr)
     return True
 
+def _pick_model(models: list[str]) -> str:
+    if len(models) == 1:
+        return models[0]
+    import termios
+    import tty
+
+
+    selected = 0
+    count = len(models)
+
+    def render(first: bool = False) -> None:
+        if not first:
+            sys.stderr.write(f"\033[{count}A")
+        for idx, name in enumerate(models):
+            cursor = "\033[36m❯\033[0m" if idx == selected else " "
+            label = f"\033[1;36m{name}\033[0m" if idx == selected else name
+            sys.stderr.write(f"\r\033[2K  {cursor} {idx + 1}. {label}\n")
+        sys.stderr.flush()
+
+    print("Select a model profile (↑/↓ arrows, 1-9, or Enter):", file=sys.stderr)
+    render(first=True)
+
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        while True:
+            ch = sys.stdin.read(1)
+            if ch in ("\r", "\n"):
+                return models[selected]
+            if ch == "\x03":
+                raise KeyboardInterrupt
+            if ch == "\x1b":
+                seq = sys.stdin.read(2)
+                if seq == "[A":
+                    selected = (selected - 1) % count
+                    render()
+                elif seq == "[B":
+                    selected = (selected + 1) % count
+                    render()
+            elif ch.isdigit() and 1 <= int(ch) <= min(count, 9):
+                selected = int(ch) - 1
+                render()
+                return models[selected]
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
 
 def run_chat(client: httpx.Client, args: argparse.Namespace) -> int:
     bearer(args.api_key, "ENGRAI_API_KEY")
+    if not args.profile:
+        if not sys.stdin.isatty():
+            raise ClientError("MODEL profile is required in non-interactive mode.")
+        result = json_object(client.get("v1/models", headers=bearer(args.api_key, "ENGRAI_API_KEY")))
+        models = [
+            m["id"]
+            for m in result.get("data", [])
+            if m.get("owned_by") != "self-image" and "id" in m
+        ]
+        if not models:
+            raise ClientError("No chat models registered. Try: engrai-server run owner/repo:QUANT")
+        args.profile = _pick_model(models)
+
     session = ChatSession(args.profile, args.system, show_thinking=not getattr(args, "hide_thinking", False))
     if not sys.stdin.isatty():
         prompt = sys.stdin.read()
@@ -363,39 +457,120 @@ def owner_token(base_url: str, settings: Any) -> str | None:
         return None
     return read_local_token(local_token_path(settings.credentials_path))
 
+from contextlib import contextmanager
+import itertools
+import threading
+import time
+
+@contextmanager
+def _spinner(message: str):
+    if not sys.stderr.isatty():
+        yield
+        return
+
+    stop = threading.Event()
+    frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def spin() -> None:
+        start = time.monotonic()
+        for frame in itertools.cycle(frames):
+            if stop.is_set():
+                break
+            elapsed = time.monotonic() - start
+            sys.stderr.write(f"\r\033[2K\033[1;36m{frame}\033[0m {message} \033[2m({elapsed:.1f}s)\033[0m")
+            sys.stderr.flush()
+            stop.wait(0.08)
+        sys.stderr.write("\r\033[2K")
+        sys.stderr.flush()
+
+    thread = threading.Thread(target=spin, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+def _text_engine_name() -> str:
+    for base in (Path(__file__).resolve().parents[2], Path(sys.prefix)):
+        lock_file = base / "runtime" / "llama.cpp.lock.json"
+        if lock_file.is_file():
+            try:
+                data = json.loads(lock_file.read_text(encoding="utf-8"))
+                name = str(data.get("runtime_version", "")).strip()
+                if name:
+                    return name
+            except (OSError, ValueError):
+                pass
+    return "engrai-mk3"
+
 
 def command_client(args: argparse.Namespace) -> int:
     from .settings import get_settings
 
     settings = get_settings()
     args.admin_token = args.admin_token or settings.control_admin_token
-    if args.command == "chat":
+    chats = args.command in {"chat", "run"}
+    if chats:
         args.api_key = args.api_key or os.environ.get("ENGRAI_API_KEY")
     try:
         base_url = gateway_url(args, settings)
         # Explicit credentials win; otherwise a local shell as the service
         # owner is trusted, since it could read credentials.json anyway.
         local = None
-        if not args.admin_token or (args.command == "chat" and not args.api_key):
+        if not args.admin_token or (chats and not args.api_key):
             local = owner_token(base_url, settings)
         args.admin_token = args.admin_token or local
-        if args.command == "chat":
+        if chats:
             args.api_key = args.api_key or local
         with httpx.Client(
             base_url=base_url,
             timeout=httpx.Timeout(args.timeout, connect=min(10, args.timeout)),
         ) as client:
+            if args.command in {"pull", "run"}:
+                from .quickrun import pull_model, run_model
+
+                return (pull_model if args.command == "pull" else run_model)(client, args)
             if args.command == "chat":
                 return run_chat(client, args)
-            result = profile_control(client, args.admin_token, getattr(args, "profile", None))
+            if args.command == "load" and not args.profile:
+                if not sys.stdin.isatty():
+                    raise ClientError("MODEL profile is required in non-interactive mode.")
+                result = json_object(client.get("v1/models", headers=bearer(args.admin_token, "ENGRAI_ADMIN_TOKEN")))
+                models = [
+                    m["id"]
+                    for m in result.get("data", [])
+                    if m.get("owned_by") != "self-image" and "id" in m
+                ]
+                if not models:
+                    raise ClientError("No text profiles registered. Configure a model route first.")
+                args.profile = _pick_model(models)
+            label = (
+                f"Revving up {_text_engine_name()} & loading {args.profile}..."
+                if args.command == "load"
+                else "Unloading active text profile..."
+            )
+            if args.json:
+                result = profile_control(client, args.admin_token, getattr(args, "profile", None))
+            else:
+                with _spinner(label):
+                    result = profile_control(client, args.admin_token, getattr(args, "profile", None))
+
             if args.json:
                 print(json.dumps(result, indent=2))
             else:
-                print(f"Loaded {args.profile}." if args.command == "load" else "Text profile unloaded.")
+                print(f"Loaded {args.profile}." 
+                      if args.command == "load" 
+                      else "Text profile unloaded."
+                      )
             return 0
     except KeyboardInterrupt:
         print("\nInterrupted. The gateway remains running.", file=sys.stderr)
         return 130
+    except httpx.ConnectError as exc:
+        print(f"Error: No gateway reachable at {base_url} ({exc}). "
+              "Start one in another terminal with: engrai-server serve", file=sys.stderr)
+        return 1
     except (ClientError, httpx.HTTPError, httpx.InvalidURL) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
