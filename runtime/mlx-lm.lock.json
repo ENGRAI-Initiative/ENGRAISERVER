@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "runtime_id": "engrai-mlx",
+  "runtime_version": "engrai-mlx1",
+  "kernel": {
+    "name": "mlx-lm",
+    "repository": "https://github.com/ml-explore/mlx-lm.git",
+    "tag": "v0.32.2",
+    "commit": "93e6d4a6447b3080861985947f0820e76fcb957d",
+    "license": "MIT"
+  }
+}

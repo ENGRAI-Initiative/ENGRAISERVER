@@ -7,7 +7,7 @@ import { Sheet } from "./Sheet";
 import { Button, ErrorNote, Field } from "./primitives";
 
 const CUSTOM = "__custom__";
-type Backend = "auto" | "cuda" | "rocm" | "metal" | "vulkan" | "cpu";
+type Backend = "auto" | "cuda" | "rocm" | "metal" | "mlx" | "vulkan" | "cpu";
 type KvCache = "f16" | "q8_0" | "q4_0";
 type Template = "metadata" | "jinja" | "none";
 
@@ -20,6 +20,7 @@ interface FormState {
   id: string;
   name: string;
   modelPath: string;
+  format: "gguf" | "mlx";
   selected: string;
   mmprojPath: string;
   projectorSelected: string;
@@ -45,7 +46,7 @@ interface FormState {
 }
 
 const BLANK: FormState = {
-  id: "", name: "", modelPath: "", selected: "", notes: "",
+  format: "gguf", id: "", name: "", modelPath: "", selected: "", notes: "",
   mmprojPath: "", projectorSelected: "",
   backend: "auto", devices: "", gpuLayers: "auto", splitMode: "layer", mainGpu: "", tensorSplit: "",
   context: "32768", kvCache: "q8_0", flashAttention: true,
@@ -159,6 +160,7 @@ export function ProfileEditor({ profileId, onClose }: Props) {
           setForm({
             ...BLANK,
             ...imported,
+            format: profile.format ?? "gguf",
             id: profile.id,
             name: profile.name,
             modelPath: profile.model_path,
@@ -210,11 +212,15 @@ export function ProfileEditor({ profileId, onClose }: Props) {
       const result = await api.saveProfile(form.id, {
         name: form.name,
         model_path: modelPath,
-        mmproj_path: projectorPath || null,
+        format: form.format,
+        mmproj_path: form.format === "mlx" ? null : projectorPath || null,
         notes: form.notes,
-        prompt: { template: form.template, adapter: "auto", thinking: form.thinking },
+        prompt: { template: form.format === "mlx" ? "metadata" : form.template, adapter: "auto", thinking: form.thinking },
         deployment: {
-          compute: {
+          compute: form.format === "mlx" ? {
+            backend: "mlx", devices: [], gpu_layers: "auto", split_mode: "layer",
+            main_gpu: null, tensor_split: [], flash_attention: true,
+          } : {
             backend: form.backend,
             devices: numbers(form.devices),
             gpu_layers: form.gpuLayers === "auto" || form.gpuLayers === "all"
@@ -224,7 +230,10 @@ export function ProfileEditor({ profileId, onClose }: Props) {
             tensor_split: numbers(form.tensorSplit),
             flash_attention: form.flashAttention,
           },
-          memory: {
+          memory: form.format === "mlx" ? {
+            context: null, kv_cache: "q8_0", kv_offload: true, context_shift: true,
+            cache_reuse_min_tokens: 256, parallel_slots: 1,
+          } : {
             context: integerOrNull(form.context),
             kv_cache: form.kvCache,
             kv_offload: form.kvOffload,
@@ -236,7 +245,7 @@ export function ProfileEditor({ profileId, onClose }: Props) {
             default_tokens: integerOrNull(form.defaultTokens),
             reasoning_effort: form.reasoningEffort || null,
           },
-          advanced: { extra_arguments: shellWords(form.extraArguments) },
+          advanced: { extra_arguments: form.format === "mlx" ? [] : shellWords(form.extraArguments) },
         },
       });
       applySnapshot(result.state);
@@ -274,20 +283,30 @@ export function ProfileEditor({ profileId, onClose }: Props) {
           <Field label="Display Name" wide>
             <input value={form.name} placeholder="Model name" onChange={(event) => set("name", event.target.value)} />
           </Field>
-          <Field label="Model artifact" wide hint={`${library.length} GGUF files found on this host`}>
+          <Field label="Model format" wide>
+            <select data-testid="model-format" value={form.format} onChange={(event) => {
+              setForm((previous) => ({ ...previous, format: event.target.value as "gguf" | "mlx",
+                backend: "auto", context: previous.context || BLANK.context, selected: "", modelPath: "" }));
+            }}>
+              <option value="gguf">GGUF (llama.cpp)</option>
+              <option value="mlx">MLX model directory (Apple Silicon)</option>
+            </select>
+          </Field>
+          <Field label="Model artifact" wide hint={form.format === "mlx" ? "Select a complete MLX model directory with weights, config and tokenizer." : `${library.filter((model) => (model.format ?? "gguf") === "gguf").length} GGUF files found on this host`}>
             <select data-testid="model-select" value={form.selected} required
               onChange={(event) => set("selected", event.target.value)}>
               <option value="">Select a file…</option>
-              {library.filter((model) => model.kind !== "projector").map((model) => <option key={model.path} value={model.path}>
+              {library.filter((model) => model.kind !== "projector" && (model.format ?? "gguf") === form.format).map((model) => <option key={model.path} value={model.path}>
                 {model.filename} — {shortPath(model.path, 3)}
               </option>)}
-              <option value={CUSTOM}>Enter an absolute file path…</option>
+              <option value={CUSTOM}>Enter an absolute path…</option>
             </select>
           </Field>
           {form.selected === CUSTOM && <Field label="Absolute Path" wide>
-            <input value={form.modelPath} placeholder="/path/to/model.gguf"
+            <input value={form.modelPath} placeholder={form.format === "mlx" ? "/path/to/mlx-model" : "/path/to/model.gguf"}
               onChange={(event) => set("modelPath", event.target.value)} />
           </Field>}
+          {form.format !== "mlx" && <>
           <Field label="Multimodal projector (optional)" wide
             hint="Choose the matching mmproj GGUF for image, audio, or video input supported by this model.">
             <select data-testid="projector-select" value={form.projectorSelected}
@@ -304,12 +323,14 @@ export function ProfileEditor({ profileId, onClose }: Props) {
               placeholder="/path/to/mmproj.gguf"
               onChange={(event) => set("mmprojPath", event.target.value)} />
           </Field>}
+          </>}
           <Field label="Search Directories" wide hint="Host-local model roots; blank restores the default.">
             <div className="inline-field">
               <input data-testid="search-roots" value={roots} onChange={(event) => setRoots(event.target.value)} />
               <Button type="button" busy={busy} onClick={() => { void rescan(); }}>Rescan</Button>
             </div>
           </Field>
+          {form.format !== "mlx" && <>
           <Field label="Compute backend">
             <select data-testid="backend" value={form.backend} onChange={(event) => set("backend", event.target.value as Backend)}>
               <option value="auto">Auto</option><option value="cuda">CUDA</option>
@@ -357,6 +378,7 @@ export function ProfileEditor({ profileId, onClose }: Props) {
               <option value="metadata">Model metadata</option><option value="jinja">Jinja</option><option value="none">None</option>
             </select>
           </Field>
+          </>}
           <Field label="Reasoning Effort">
             <select value={form.reasoningEffort} onChange={(event) => set("reasoningEffort", event.target.value as FormState["reasoningEffort"])}>
               <option value="">Engine Default</option><option value="low">Low</option>
@@ -366,6 +388,7 @@ export function ProfileEditor({ profileId, onClose }: Props) {
           <Field label="Default output tokens">
             <input type="number" min="1" value={form.defaultTokens} onChange={(event) => set("defaultTokens", event.target.value)} />
           </Field>
+          {form.format !== "mlx" && <>
           <Field label="Flash attention">
             <input type="checkbox" checked={form.flashAttention} onChange={(event) => set("flashAttention", event.target.checked)} />
           </Field>
@@ -377,21 +400,22 @@ export function ProfileEditor({ profileId, onClose }: Props) {
             <input type="checkbox" checked={form.contextShift}
               onChange={(event) => set("contextShift", event.target.checked)} />
           </Field>
+          </>}
           <Field label="Enable Thinking">
-            <input type="checkbox" checked={form.thinking} disabled={form.template !== "jinja"}
+            <input type="checkbox" checked={form.thinking} disabled={form.format !== "mlx" && form.template !== "jinja"}
               onChange={(event) => set("thinking", event.target.checked)} />
           </Field>
           <Field label="Notes" wide>
             <input value={form.notes} placeholder="Deployment notes" onChange={(event) => set("notes", event.target.value)} />
           </Field>
-          <details className="field-wide">
+          {form.format !== "mlx" && <details className="field-wide">
             <summary>Advanced compatibility arguments</summary>
             <Field label="Unmodeled provider arguments" wide
               hint="Fine tune for experimental model flags that may not be commonly used across models.">
               <textarea className="flags" data-testid="extra-arguments" spellCheck={false} rows={4}
                 value={form.extraArguments} onChange={(event) => set("extraArguments", event.target.value)} />
             </Field>
-          </details>
+          </details>}
           <ErrorNote>{error}</ErrorNote>
         </form>
       )}

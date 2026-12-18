@@ -228,10 +228,10 @@ def _runtime_result(status: dict[str, Any], *, as_json: bool) -> None:
 
 
 def command_runtime_status(args: argparse.Namespace) -> int:
-    from .runtime import IMAGE_RUNTIME, TEXT_RUNTIME, inspect_runtime
+    from .runtime import IMAGE_RUNTIME, MLX_RUNTIME, TEXT_RUNTIME, inspect_runtime
     from .settings import get_settings
 
-    runtime_id = IMAGE_RUNTIME if args.runtime == "image" else TEXT_RUNTIME
+    runtime_id = {"text": TEXT_RUNTIME, "image": IMAGE_RUNTIME, "mlx": MLX_RUNTIME}[args.runtime]
     status = inspect_runtime(get_settings().runtime_dir, runtime_id)
     _runtime_result(status, as_json=args.json)
     return 0 if status["present"] and status["verified"] else 1
@@ -484,7 +484,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runtime_status.add_argument(
         "--runtime",
-        choices=("text", "image"),
+        choices=("text", "image", "mlx"),
         default="text",
         help="which runtime to inspect (default: text)",
     )

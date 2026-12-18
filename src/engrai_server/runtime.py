@@ -2,7 +2,7 @@
 
 The Python package never searches ``PATH`` for an arbitrary engine and never
 downloads an upstream executable. Release engineering builds pinned engine
-revisions (llama.cpp for text, stable-diffusion.cpp for images) into ENGRAI
+revisions (llama.cpp and MLX-LM for text, stable-diffusion.cpp for images) into ENGRAI
 runtime bundles; this module verifies a bundle, installs it under XDG data,
 and atomically selects it, independently for each runtime.
 """
@@ -27,12 +27,13 @@ MANIFEST_NAME = "engrai-runtime.json"
 ACTIVE_NAME = "active.json"
 TEXT_RUNTIME = "engrai-text"
 IMAGE_RUNTIME = "engrai-image"
+MLX_RUNTIME = "engrai-mlx"
 RUNTIME_ID = TEXT_RUNTIME
 SCHEMA_VERSION = 1
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
-_BACKENDS = frozenset({"cpu", "cuda", "rocm", "vulkan", "metal"})
+_BACKENDS = frozenset({"cpu", "cuda", "rocm", "vulkan", "metal", "mlx"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +102,21 @@ POLICIES: dict[str, RuntimePolicy] = {
         },
     ),
 }
+
+
+MLX_POLICY = RuntimePolicy(
+    label="MLX text",
+    kernel={
+        "name": "mlx-lm",
+        "repository": "https://github.com/ml-explore/mlx-lm.git",
+        "tag": "v0.32.2",
+        "commit": "93e6d4a6447b3080861985947f0820e76fcb957d",
+        "license": "MIT",
+    },
+    required_options=frozenset({"--onedir", "--collect-all=mlx", "--collect-all=mlx_lm"}),
+    backend_options={},
+)
+POLICIES[MLX_RUNTIME] = MLX_POLICY
 
 
 def policy_for(runtime_id: str) -> RuntimePolicy:
@@ -180,6 +196,8 @@ def _validate_manifest_shape(manifest: RuntimeManifest) -> None:
             f"expected {SCHEMA_VERSION}"
         )
     policy = policy_for(manifest.runtime_id)
+    if (manifest.runtime_id == MLX_RUNTIME) != (manifest.backend == "mlx"):
+        raise RuntimeManagerError("the engrai-mlx runtime must use the mlx backend exclusively")
     for label, value in (
         ("runtime version", manifest.runtime_version),
         ("operating system", manifest.os),
@@ -198,6 +216,8 @@ def _validate_manifest_shape(manifest: RuntimeManifest) -> None:
         raise RuntimeManagerError(f"unsupported runtime architecture: {manifest.arch}")
     if manifest.backend not in _BACKENDS:
         raise RuntimeManagerError(f"unsupported runtime backend: {manifest.backend}")
+    if manifest.backend == "mlx" and (manifest.os, manifest.arch) != ("macos", "aarch64"):
+        raise RuntimeManagerError("MLX requires macOS on Apple Silicon")
     if not isinstance(manifest.kernel, dict) or manifest.kernel != policy.kernel:
         raise RuntimeManagerError("runtime kernel provenance does not match ENGRAI's source lock")
     if not _COMMIT.fullmatch(manifest.kernel["commit"]):

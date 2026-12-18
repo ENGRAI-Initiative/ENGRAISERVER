@@ -10,13 +10,13 @@
     "schema_version": { "const": 1 },
     "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
     "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
-    "engine": { "enum": ["llama.cpp", "stable-diffusion.cpp"] },
+    "engine": { "enum": ["llama.cpp", "mlx-lm", "stable-diffusion.cpp"] },
     "engine_version": { "type": ["string", "null"] },
     "compute": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "backend": { "enum": ["auto", "cuda", "rocm", "metal", "vulkan", "cpu"], "default": "auto" },
+        "backend": { "enum": ["auto", "cuda", "rocm", "metal", "mlx", "vulkan", "cpu"], "default": "auto" },
         "devices": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "uniqueItems": true },
         "gpu_layers": { "oneOf": [{ "enum": ["auto", "all"] }, { "type": "integer", "minimum": 0 }] },
         "split_mode": { "enum": ["none", "layer", "row"], "default": "layer" },

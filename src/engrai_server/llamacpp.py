@@ -1,7 +1,7 @@
-"""ENGRAI-owned llama.cpp text control plane.
+"""ENGRAI-owned text control plane for llama.cpp and MLX-LM.
 
 The public gateway speaks ENGRAI and OpenAI-compatible HTTP.  The private
-worker is a pinned ``llama-server`` binary installed from an ENGRAI runtime
+worker is a pinned llama.cpp or MLX-LM executable installed from an ENGRAI runtime
 bundle; it is never discovered from PATH and never exposed beyond loopback.
 """
 
@@ -33,9 +33,10 @@ from .engines.llamacpp import (
     validate_extra_arguments,
 )
 from .engines.protocol import LaunchSpec
+from .engines.mlx import MlxAdapter
 from .engines.worker import ManagedWorker, WorkerEndpoint, WorkerError
 from .profiles import RouteProfile, ProfileStore
-from .runtime import RuntimeManagerError, inspect_runtime
+from .runtime import MLX_RUNTIME, TEXT_RUNTIME, RuntimeManagerError, inspect_runtime
 from .settings import Settings
 
 if TYPE_CHECKING:
@@ -121,7 +122,7 @@ def _manifest_for(profile: RouteProfile) -> ModelManifest:
             "id": profile.id,
             "name": profile.name or profile.model_path.stem,
             "task": "chat",
-            "format": "gguf",
+            "format": "safetensors" if profile.format == "mlx" else "gguf",
             # Local files do not claim to be catalog artifacts.  This source
             # coordinate is an explicit compatibility bridge until a route is
             # bound to a reviewed @models manifest.
@@ -189,7 +190,7 @@ def plan_deployment(
 
 
 class LlamaCppControlPlane:
-    """Own one direct llama.cpp worker while preserving the gateway contract."""
+    """Own one text worker, selecting llama.cpp or MLX-LM per model format."""
 
     def __init__(
         self,
@@ -206,8 +207,12 @@ class LlamaCppControlPlane:
             settings.engine_host, settings.text_engine_port
         )
         worker_state = settings.model_state_path.with_name("text-worker.json")
+        try:
+            previous_provider = json.loads(worker_state.read_text()).get("provider")
+        except (OSError, ValueError, AttributeError):
+            previous_provider = None
         self.worker = ManagedWorker(
-            provider="llama.cpp",
+            provider="mlx-lm" if previous_provider == "mlx-lm" else "llama.cpp",
             endpoint=self.endpoint,
             probe=LlamaCppProbe(),
             log_path=settings.text_engine_log_path,
@@ -279,9 +284,17 @@ class LlamaCppControlPlane:
             self.state.changed_at = time.time()
             self._write_state()
 
-    def _runtime_status(self) -> dict[str, Any]:
-        status = inspect_runtime(self.settings.runtime_dir)
+    @property
+    def active_runtime_id(self) -> str:
+        return MLX_RUNTIME if self.worker.provider == "mlx-lm" else TEXT_RUNTIME
+
+    def _runtime_status(self, runtime_id: str = TEXT_RUNTIME) -> dict[str, Any]:
+        status = inspect_runtime(self.settings.runtime_dir, runtime_id)
         if not status["present"]:
+            if runtime_id == MLX_RUNTIME:
+                raise LlamaCppError(
+                    "MLX runtime is not installed; use an Apple Silicon Metal bundle with MLX support"
+                )
             raise LlamaCppError(
                 "no ENGRAI text runtime is active; install a runtime bundle first"
             )
@@ -292,11 +305,17 @@ class LlamaCppControlPlane:
         return status
 
     async def _components(
-        self,
+        self, runtime_id: str = TEXT_RUNTIME,
     ) -> tuple[dict[str, Any], Path, tuple[LlamaCppDevice, ...]]:
         try:
-            status = await asyncio.to_thread(self._runtime_status)
+            if runtime_id == TEXT_RUNTIME:
+                status = await asyncio.to_thread(self._runtime_status)
+            else:
+                status = await asyncio.to_thread(self._runtime_status, runtime_id)
             executable = Path(str(status["executable"]))
+            if status.get("backend") == "mlx":
+                self.verified_runtime_path = str(status["path"])
+                return status, executable, ()
             async with self.device_lock:
                 stat = executable.stat()
                 key = (executable, stat.st_ino, stat.st_size, stat.st_mtime_ns)
@@ -314,7 +333,7 @@ class LlamaCppControlPlane:
     async def compile(self, profile: RouteProfile) -> tuple[DeploymentProfile, LaunchSpec]:
         if not profile.routable:
             raise LlamaCppError(
-                "Route requires readable GGUF model and projector files; missing: "
+                "Route requires readable model assets; missing: "
                 + ", ".join(str(path) for path in profile.missing_paths)
             )
         try:
@@ -323,8 +342,24 @@ class LlamaCppControlPlane:
             raise LlamaCppError(
                 f"Route {profile.id!r} has no typed deployment; open and save it once"
             ) from exc
-        status, executable, devices = await self._components()
+        status, executable, devices = (
+            await self._components(MLX_RUNTIME) if profile.format == "mlx"
+            else await self._components()
+        )
         try:
+            if profile.format == "mlx":
+                if status["backend"] != "mlx":
+                    raise ValueError("This model requires the MLX text runtime")
+                planned = deployment.model_copy(deep=True)
+                adapter = MlxAdapter(executable, version=str(status["version"]))
+                launch = adapter.compile(
+                    _manifest_for(profile), planned, {"model": profile.model_path.resolve()},
+                    host=self.endpoint.host, port=self.endpoint.port,
+                )
+                planned.compute.backend = "mlx"
+                return planned, launch
+            if deployment.engine != "llama.cpp":
+                raise ValueError("GGUF models require the llama.cpp engine")
             planned = plan_deployment(
                 deployment,
                 backend=str(status["backend"]),
@@ -355,7 +390,7 @@ class LlamaCppControlPlane:
         # Health/state polling must not hash a ~700 MiB CUDA binary on every
         # request.  Full verification happens before every plan or launch;
         # this read only identifies the active pointer.
-        runtime = inspect_runtime(self.settings.runtime_dir, verify=False)
+        runtime = inspect_runtime(self.settings.runtime_dir, self.active_runtime_id, verify=False)
         return {
             **worker,
             "version": runtime.get("version"),
@@ -367,7 +402,7 @@ class LlamaCppControlPlane:
 
     async def snapshot(self) -> dict[str, Any]:
         engine = await self.engine_status()
-        executable = inspect_runtime(self.settings.runtime_dir, verify=False).get("executable")
+        executable = inspect_runtime(self.settings.runtime_dir, self.active_runtime_id, verify=False).get("executable")
         models: list[dict[str, Any]] = []
         for profile in self.profiles.list():
             item = profile.public_dict()
@@ -421,9 +456,17 @@ class LlamaCppControlPlane:
                 planned, launch = await self.compile(profile)
                 if planned != self.deployments.get(profile.id):
                     self.deployments.save(planned)
+                # Stop using the previous provider's persisted worker identity.
+                if self.worker.provider != planned.engine:
+                    await self.worker.stop()
+                    self.worker.provider = planned.engine
+                    self.worker.state.provider = planned.engine
                 await self.worker.start(profile.id, launch)
-                self.capabilities = effective_cache_capabilities(
-                    planned, self.worker.launch_log()
+                self.capabilities = (
+                    {"native_prompt_cache": {"requested": True, "effective": True,
+                     "detail": "managed by MLX-LM"}}
+                    if planned.engine == "mlx-lm" else
+                    effective_cache_capabilities(planned, self.worker.launch_log())
                 )
             except WorkerError as exc:
                 self.state.phase = "error"
@@ -483,6 +526,8 @@ class LlamaCppControlPlane:
     ) -> str | None:
         """Render a chat request as a raw prompt, or None to use the native handler."""
 
+        if profile.format == "mlx":
+            return None
         policy = _manifest_for(profile).prompt
         if policy is not None and policy.template == "none":
             return None
@@ -567,8 +612,17 @@ class LlamaCppControlPlane:
             if raw_body and "json" in (content_type or ""):
                 payload = json.loads(raw_body)
                 requested = payload.get("model") if isinstance(payload, dict) else None
+                if self.worker.provider == "mlx-lm" and not requested:
+                    raise LlamaCppError("MLX inference requests must include a model route ID")
                 if requested:
                     profile = self.profiles.resolve(str(requested))
+                    if profile.format == "mlx":
+                        if path.strip("/") not in {"chat/completions", "completions"}:
+                            raise LlamaCppError("MLX supports text chat and completion requests only")
+                        for message in payload.get("messages", []):
+                            content = message.get("content")
+                            if isinstance(content, list) and any(part.get("type") != "text" for part in content):
+                                raise LlamaCppError("This MLX worker supports text input only")
                     await self.ensure_model(profile)
                     payload["model"] = profile.id
                     is_chat = method.upper() == "POST" and path.strip("/") == "chat/completions"
@@ -579,7 +633,7 @@ class LlamaCppControlPlane:
                         await self.ledger.augment(
                             profile.id,
                             payload,
-                            rendered=chat.supports(payload)
+                            rendered=profile.format != "mlx" and chat.supports(payload)
                             and not (policy is not None and policy.template == "none"),
                         )
                     if is_chat and chat.supports(payload):

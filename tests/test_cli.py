@@ -150,3 +150,8 @@ def test_no_subcommand_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert "show this help message" in output.out
     assert "run the gateway" in output.out
     assert output.err == ""
+
+
+def test_mlx_runtime_status_is_independent_of_gguf() -> None:
+    assert parse(["runtime", "status", "--runtime", "mlx"]).runtime == "mlx"
+    assert parse(["runtime", "status"]).runtime == "text"

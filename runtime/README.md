@@ -50,3 +50,7 @@ commands from the checkout root; a standalone CLI can omit `uv run`.
 Backend-specific bundles are an implementation detail. Deployments target the
 stable ENGRAI worker ABI; the host selects a qualified Metal, CUDA, ROCm,
 Vulkan, or CPU bundle.
+
+The additional Apple Silicon MLX text runtime is pinned in `mlx-lm.lock.json` and
+built with `scripts/build-mlx-runtime.py`. It lives under `engrai-mlx` beside
+`engrai-text`, and both are included in the Metal CLI bundle. See [MLX](../docs/MLX.md).

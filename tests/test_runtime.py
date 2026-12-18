@@ -207,7 +207,7 @@ def make_image_bundle(root: Path, *, backend: str = "cpu") -> Path:
     return bundle
 
 
-@pytest.mark.parametrize("engine", ["llama.cpp", "stable-diffusion.cpp"])
+@pytest.mark.parametrize("engine", ["llama.cpp", "stable-diffusion.cpp", "mlx-lm"])
 def test_installer_policy_matches_the_source_lock(engine: str) -> None:
     lock = json.loads(
         (Path(__file__).parent.parent / "runtime" / f"{engine}.lock.json").read_text()

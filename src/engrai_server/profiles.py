@@ -17,6 +17,28 @@ class ProfileError(ValueError):
     pass
 
 
+def mlx_model_files(directory: Path) -> list[Path]:
+    """List required local assets, including every indexed weight shard."""
+    files = [directory / "config.json", directory / "tokenizer_config.json"]
+    tokenizers = [directory / name for name in ("tokenizer.json", "tokenizer.model")]
+    files.append(next((path for path in tokenizers if path.is_file()), tokenizers[0]))
+    index = directory / "model.safetensors.index.json"
+    if index.is_file():
+        try:
+            names = set(json.loads(index.read_text())["weight_map"].values())
+            if not names or any(
+                not isinstance(name, str) or Path(name).name != name
+                or not name.endswith(".safetensors") for name in names
+            ):
+                raise ValueError("invalid shard names")
+            files.extend(directory / name for name in sorted(names))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise ProfileError("Invalid MLX safetensors shard index") from None
+    else:
+        files.extend(sorted(directory.glob("*.safetensors")) or [directory / "model.safetensors"])
+    return files
+
+
 @dataclass(frozen=True, slots=True)
 class RouteProfile:
     """One client-facing route: a model file plus its prompt policy.
@@ -34,13 +56,18 @@ class RouteProfile:
     notes: str
     modified_at: float
     mmproj_path: Path | None = None
+    format: str = "gguf"
 
     @property
     def required_paths(self) -> list[Path]:
+        if self.format == "mlx":
+            return mlx_model_files(self.model_path)
         return [self.model_path] + ([self.mmproj_path] if self.mmproj_path else [])
 
     @property
     def routable(self) -> bool:
+        if self.format == "mlx":
+            return self.model_path.is_absolute() and self.model_path.is_dir() and not self.missing_paths
         return not self.missing_paths and all(
             path.is_absolute() and path.suffix.lower() == ".gguf"
             for path in self.required_paths
@@ -48,7 +75,10 @@ class RouteProfile:
 
     @property
     def missing_paths(self) -> list[Path]:
-        return [path for path in self.required_paths if not path.is_file()]
+        try:
+            return [path for path in self.required_paths if not path.is_file()]
+        except ProfileError:
+            return [self.model_path / "model.safetensors.index.json"]
 
     def public_dict(self) -> dict[str, Any]:
         size_gb = None
@@ -57,11 +87,17 @@ class RouteProfile:
                 size_gb = round(self.model_path.stat().st_size / 1_000_000_000, 2)
             except OSError:
                 pass
+        elif self.format == "mlx":
+            try:
+                size_gb = round(sum(path.stat().st_size for path in self.required_paths) / 1_000_000_000, 2)
+            except (OSError, ProfileError):
+                pass
         return {
             "id": self.id,
             "filename": self.filename,
             "name": self.name,
             "model_path": str(self.model_path),
+            "format": self.format,
             "model_filename": self.model_path.name,
             "mmproj_path": str(self.mmproj_path) if self.mmproj_path else None,
             "prompt": self.prompt.model_dump(mode="json") if self.prompt else None,
@@ -69,7 +105,7 @@ class RouteProfile:
             # Filled in from the route's deployment by the control plane.
             "context_tokens": 0,
             "gpu_layers": 0,
-            "quantization": infer_quantization(self.model_path.name),
+            "quantization": "MLX" if self.format == "mlx" else infer_quantization(self.model_path.name),
             "routable": self.routable,
             "missing_paths": [str(path) for path in self.missing_paths],
             "notes": self.notes,
@@ -144,6 +180,9 @@ class ProfileStore:
         model_path = payload.get("model_path")
         if not isinstance(model_path, str) or not model_path:
             raise ProfileError(f"{path.name} has no model_path")
+        model_format = payload.get("format", "gguf")
+        if not isinstance(model_format, str) or model_format not in {"gguf", "mlx"}:
+            raise ProfileError("Model format must be gguf or mlx")
         return RouteProfile(
             id=profile_id,
             filename=path.name,
@@ -156,6 +195,7 @@ class ProfileStore:
             notes=str(payload.get("notes") or ""),
             modified_at=path.stat().st_mtime,
             mmproj_path=_projector_path(payload.get("mmproj_path"), Path(model_path)),
+            format=model_format,
         )
 
     def list(self) -> list[RouteProfile]:
@@ -171,8 +211,8 @@ class ProfileStore:
         profile = self.get(profile_id)
         if not profile.routable:
             raise ProfileError(
-                f"Route {profile_id!r} does not point to a readable GGUF model"
-                " and projector; missing files: "
+                f"Route {profile_id!r} does not point to a readable {profile.format.upper()} model"
+                " and its required assets; missing files: "
                 + ", ".join(str(path) for path in profile.missing_paths)
             )
         return profile
@@ -186,12 +226,20 @@ class ProfileStore:
         prompt: PromptPolicy | dict[str, Any] | None = None,
         notes: str = "",
         mmproj_path: str | None = None,
+        format: str = "gguf",
     ) -> RouteProfile:
         model = Path(model_path)
         if not model.is_absolute():
             raise ProfileError("Model path must be absolute")
-        if model.suffix.lower() != ".gguf":
+        if not isinstance(format, str) or format not in {"gguf", "mlx"}:
+            raise ProfileError("Model format must be gguf or mlx")
+        if format == "gguf" and model.suffix.lower() != ".gguf":
             raise ProfileError("Model path must end in .gguf")
+        if format == "mlx":
+            if not model.is_dir() or any(not path.is_file() for path in mlx_model_files(model)):
+                raise ProfileError("MLX requires a complete local model directory with config, tokenizer and safetensors weights")
+            if mmproj_path:
+                raise ProfileError("MLX text models do not use GGUF projectors")
         projector = _projector_path(mmproj_path, model)
         prompt_policy = (
             prompt
@@ -204,6 +252,7 @@ class ProfileStore:
             "schema_version": 2,
             "name": name.strip() or prettify_model_name(model.name),
             "model_path": str(model),
+            "format": format,
             "notes": notes.strip(),
         }
         if prompt_policy:
@@ -226,6 +275,20 @@ class ProfileStore:
         for root in self.search_roots:
             if not root.exists():
                 continue
+            for config in root.rglob("config.json"):
+                directory = config.parent
+                try:
+                    files = mlx_model_files(directory)
+                    if any(not path.is_file() for path in files):
+                        continue
+                    size = sum(path.stat().st_size for path in files)
+                except (OSError, ProfileError):
+                    continue
+                discovered[str(directory)] = {
+                    "path": str(directory), "filename": directory.name,
+                    "name": directory.name, "quantization": "MLX", "format": "mlx",
+                    "size_gb": round(size / 1_000_000_000, 2), "kind": "text",
+                }
             for path in root.rglob("*.gguf"):
                 try:
                     resolved = path.resolve(strict=True)
@@ -251,6 +314,7 @@ class ProfileStore:
                     "quantization": infer_quantization(path.name),
                     "size_gb": round(stat.st_size / 1_000_000_000, 2),
                     "kind": kind,
+                    "format": "gguf",
                 }
         return sorted(
             discovered.values(),

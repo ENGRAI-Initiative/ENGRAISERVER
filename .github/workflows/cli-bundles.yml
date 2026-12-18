@@ -65,7 +65,8 @@ jobs:
           - runner: ubuntu-22.04-arm
             target: linux-aarch64-cpu
             backend: cpu
-          - runner: macos-15
+          # MLX qualification executes Metal kernels, so it needs GPU access.
+          - runner: ${{ vars.ENGRAI_MLX_RUNNER || 'macos-15-xlarge' }}
             target: macos-aarch64-metal
             backend: metal
           - runner: macos-15-intel
@@ -93,21 +94,39 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: uv run --frozen python scripts/build-runtime.py --engine llama.cpp --backend "$BACKEND" --jobs 3
+      - name: Build MLX text inference engine
+        if: matrix.target == 'macos-aarch64-metal'
+        run: |
+          uv run --frozen --with pyinstaller==6.22.3 --with mlx==0.32.2 \
+            --with 'mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@93e6d4a6447b3080861985947f0820e76fcb957d' \
+            python scripts/build-mlx-runtime.py
       - name: Build image inference engine
         env:
           BACKEND: ${{ matrix.backend }}
         run: uv run --frozen python scripts/build-runtime.py --engine stable-diffusion.cpp --backend "$BACKEND" --jobs 3
       - name: Package and check the standalone CLI
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           text=(dist/runtime/engrai-text-*.tar.gz)
           image=(dist/runtime/engrai-image-*.tar.gz)
+          extra=()
+          if [ "$TARGET" = macos-aarch64-metal ]; then
+            mlx=(dist/runtime/engrai-mlx-*.tar.gz)
+            extra=(--mlx-runtime "${mlx[0]}")
+          fi
           uv run --frozen --with pyinstaller==6.22.3 python scripts/build-cli-bundle.py \
-            --text-runtime "${text[0]}" --image-runtime "${image[0]}"
+            --text-runtime "${text[0]}" --image-runtime "${image[0]}" "${extra[@]}"
       - name: Install and update without developer tools
         env:
           ENGRAI_TEST_CLI_BUNDLE: dist/cli/engrai-server-${{ matrix.target }}.tar.gz
         run: uv run --frozen pytest tests/test_cli_installer.py -k real_bundle
+      - name: Verify frozen MLX inference after relocation
+        if: matrix.target == 'macos-aarch64-metal'
+        env:
+          ENGRAI_TEST_MLX_BUNDLE: dist/cli/engrai-server-macos-aarch64-metal.tar.gz
+        run: uv run --frozen pytest tests/test_mlx.py -k real_mlx_bundle
       - uses: actions/upload-artifact@v4
         with:
           name: engrai-server-${{ matrix.target }}

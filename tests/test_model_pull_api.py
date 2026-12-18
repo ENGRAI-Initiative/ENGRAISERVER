@@ -109,3 +109,26 @@ async def test_model_browser_routes_and_safe_errors(model_pull_api, monkeypatch)
     result = await client.get("/control/model-browser/variants?repo=owner/repo", headers=headers)
     assert result.status_code == 502
     assert "private transport detail" not in result.text
+
+
+async def test_mlx_profile_api_persists_format_and_engine(model_pull_api, tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from test_mlx import model_directory
+
+    client, module = model_pull_api
+    monkeypatch.setattr(module, "gateway_snapshot", AsyncMock(return_value={}))
+    headers = {"Authorization": f"Bearer {module.pull_test_session}"}
+    body = {"model_path": str(model_directory(tmp_path)), "format": "mlx",
+            "deployment": {"compute": {"backend": "mlx"}}}
+    result = await client.put("/control/profiles/mlx", headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    saved = (await client.get("/control/profiles/mlx", headers=headers)).json()['profile']
+    assert saved['format'] == 'mlx'
+    assert saved['deployment']['engine'] == 'mlx-lm'
+    assert saved['routable']
+    body['deployment']['advanced'] = {'extra_arguments': ['--host=0.0.0.0']}
+    rejected = await client.put("/control/profiles/mlx", headers=headers, json=body)
+    assert rejected.status_code == 400
+    assert module.deployments.get('mlx').advanced.extra_arguments == []
+    body['format'] = 'gguf'
+    assert (await client.put("/control/profiles/mlx", headers=headers, json=body)).status_code == 400

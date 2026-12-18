@@ -63,6 +63,8 @@ include = [
   "/scripts/release.sh",
   "/scripts/cli-entrypoint.py",
   "/scripts/build-runtime.py",
+  "/scripts/build-mlx-runtime.py",
+  "/scripts/mlx-entrypoint.py",
   "/scripts/fetch-engine-sources.py",
   "/runtime",
   "/third_party/README.md",

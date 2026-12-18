@@ -6,6 +6,7 @@ ENGRAISERVER builds its runtimes from pinned upstream sources. The exact tag, co
 | Service | Upstream | License |
 | --- | --- | --- |
 | `engrai-text` | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | MIT |
+| `engrai-mlx` (optional text worker) | [ml-explore/mlx-lm](https://github.com/ml-explore/mlx-lm), [ml-explore/mlx](https://github.com/ml-explore/mlx) | MIT |
 | `engrai-image` | [leejet/stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | MIT |
 |`card-studio`| [(c) 2025 Tremontaine](https://github.com/zebede1980/CardGenV2) | MIT |
 

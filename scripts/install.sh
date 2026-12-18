@@ -26,6 +26,7 @@ usage() {
 
 ${TEXT}Downloads ENGRAI with its text and image engines.${RESET} Defaults to the latest
 published release, Metal on Apple Silicon, and CPU on other supported hosts.
+The Apple Silicon Metal bundle includes both GGUF and opt-in MLX inference.
 ${DISCLAIMERS}Only published platform/backend combinations can be installed.
 Updates replace the app command and preserve all saved data and models.${RESET}"
 }

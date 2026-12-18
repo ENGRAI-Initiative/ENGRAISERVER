@@ -28,9 +28,9 @@ Other options: `--prefix /absolute/app/path`, `--bin-dir /absolute/bin/path`, an
 
 ## Initial Build Outline
 
-| Host | Default bundle | Build runner |
+| Host | Bundle | Build runner |
 | --- | --- | --- |
-| Apple Silicon Mac | `macos-aarch64-metal` | macOS 14 ARM64 |
+| Apple Silicon Mac (GGUF + MLX) | `macos-aarch64-metal` | GPU-capable Apple Silicon runner; see [MLX](MLX.md) |
 | Intel Mac | `macos-x86_64-cpu` | macOS 15 Intel |
 | Linux x86-64 | `linux-x86_64-cpu` | Ubuntu 22.04 x86-64 |
 | Linux ARM64 | `linux-aarch64-cpu` | Ubuntu 22.04 ARM64 |
@@ -58,7 +58,7 @@ uv run --with pyinstaller==6.22.3 python scripts/build-cli-bundle.py \
   --image-runtime /absolute/path/to/engrai-image-bundle.tar.gz
 ```
 
-Use `metal` on Apple Silicon. Both supplied runtimes must match the build host, use the same backend, satisfy the source locks, and have `GGML_NATIVE=OFF`. The output is `dist/cli/engrai-server-<os>-<arch>-<backend>.tar.gz` plus its `.tar.gz.sha256` sidecar. Build on each target OS/architecture; this is not cross-compilation. Do not commit generated bundles or engine checkouts.
+Use `metal` on Apple Silicon for GGUF and MLX models. Supply the llama.cpp text and stable-diffusion.cpp image runtimes plus `--mlx-runtime <engrai-mlx-bundle.tar.gz>`; see [MLX](MLX.md). The two native runtimes must match the build host, use the same backend, satisfy the source locks, and have `GGML_NATIVE=OFF`. MLX is verified and installed independently under `engrai-mlx`. The output is `dist/cli/engrai-server-<os>-<arch>-<backend>.tar.gz` plus its `.tar.gz.sha256` sidecar. Build on each target OS/architecture; this is not cross-compilation. Do not commit generated bundles or engine checkouts.
 
 Before publication, test installation with a fresh user data directory and no developer tools on PATH. Verify startup, account creation, both interfaces, text and image model loading/generation, shutdown, reinstall/update, and saved data preservation. Check bundled licenses and native shared-library dependencies. Signing/notarization for macOS distribution remains pending as a next step.
 

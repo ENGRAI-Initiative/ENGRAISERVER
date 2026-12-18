@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class ComputePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    backend: Literal["auto", "cuda", "rocm", "metal", "vulkan", "cpu"] = "auto"
+    backend: Literal["auto", "cuda", "rocm", "metal", "mlx", "vulkan", "cpu"] = "auto"
     devices: list[int] = Field(default_factory=list)
     gpu_layers: Literal["auto", "all"] | int = "auto"
     split_mode: Literal["none", "layer", "row"] = "layer"
@@ -74,7 +74,7 @@ class DeploymentProfile(BaseModel):
     schema_version: Literal[1] = 1
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     model: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-    engine: Literal["llama.cpp", "stable-diffusion.cpp"]
+    engine: Literal["llama.cpp", "mlx-lm", "stable-diffusion.cpp"]
     engine_version: str | None = None
     compute: ComputePolicy = Field(default_factory=ComputePolicy)
     memory: MemoryPolicy = Field(default_factory=MemoryPolicy)

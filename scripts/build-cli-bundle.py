@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Build a standalone CLI with BOTH verified inference runtimes embedded.
+"""Build a standalone CLI with verified inference runtimes embedded.
+
+Apple Silicon Metal bundles also include the optional MLX text worker.
 
 Run on the target OS/architecture with ENGRAI, PyInstaller, and Node.js/npm
 installed. The UI is rebuilt from source before freezing the application.
@@ -27,7 +29,7 @@ import urllib.request
 from importlib.metadata import version
 from pathlib import Path
 
-from engrai_server.runtime import IMAGE_RUNTIME, TEXT_RUNTIME, host_target, install_runtime
+from engrai_server.runtime import IMAGE_RUNTIME, MLX_RUNTIME, TEXT_RUNTIME, host_target, install_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +97,7 @@ def smoke_gateway(executable: Path, work: Path, env: dict[str, str]) -> None:
                     process.wait()
 
 
-def embed_runtimes(destination: Path, text: Path, image: Path) -> str:
+def embed_runtimes(destination: Path, text: Path, image: Path, mlx: Path | None = None) -> str:
     statuses = [install_runtime(source, destination) for source in (text, image)]
     if [status["runtime"] for status in statuses] != [TEXT_RUNTIME, IMAGE_RUNTIME]:
         raise ValueError("provide a text runtime and an image runtime, in that order")
@@ -105,6 +107,16 @@ def embed_runtimes(destination: Path, text: Path, image: Path) -> str:
     for status in statuses:
         if "-DGGML_NATIVE=OFF" not in status["manifest"]["build"]["options"]:
             raise ValueError("public CLI bundles require portable GGML_NATIVE=OFF runtimes")
+    apple_metal = (statuses[0]["manifest"]["os"], statuses[0]["manifest"]["arch"],
+                   statuses[0]["backend"]) == ("macos", "aarch64", "metal")
+    if apple_metal and mlx is None:
+        raise ValueError("Apple Silicon Metal bundles require --mlx-runtime alongside llama.cpp")
+    if mlx is not None:
+        if not apple_metal:
+            raise ValueError("MLX can only accompany an Apple Silicon Metal bundle")
+        mlx_status = install_runtime(mlx, destination)
+        if mlx_status["runtime"] != MLX_RUNTIME or mlx_status["backend"] != "mlx":
+            raise ValueError("--mlx-runtime must contain the engrai-mlx runtime")
     return statuses[0]["backend"]
 
 
@@ -112,6 +124,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--text-runtime", type=Path, required=True)
     parser.add_argument("--image-runtime", type=Path, required=True)
+    parser.add_argument("--mlx-runtime", type=Path, help="MLX worker required for Apple Silicon Metal bundles")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist" / "cli")
     args = parser.parse_args()
     operating_system, arch = host_target()
@@ -126,7 +139,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="engrai-cli-build-") as temp:
         work = Path(temp)
         runtime_store = work / "runtimes"
-        backend = embed_runtimes(runtime_store, args.text_runtime, args.image_runtime)
+        backend = embed_runtimes(runtime_store, args.text_runtime, args.image_runtime, args.mlx_runtime)
         subprocess.run(
             [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
              "--name", "engrai-server", "--distpath", str(work / "dist"),
@@ -155,7 +168,7 @@ def main() -> int:
         metadata = {
             "schema_version": 1, "version": app_version,
             "os": operating_system, "arch": arch, "backend": backend,
-            "runtimes": [TEXT_RUNTIME, IMAGE_RUNTIME],
+            "runtimes": [TEXT_RUNTIME, IMAGE_RUNTIME] + ([MLX_RUNTIME] if args.mlx_runtime else []),
         }
         (bundle / "engrai-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n")
         # Test after relocation, with no developer settings or Python environment.
@@ -165,13 +178,14 @@ def main() -> int:
                "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         executable = relocated / "engrai-server"
         subprocess.run([str(executable), "--version"], check=True, env=env, cwd=work)
-        for runtime_id in ("text", "image"):
+        for runtime_id in ("text", "image", *(["mlx"] if args.mlx_runtime else [])):
             result = subprocess.run(
                 [str(executable), "runtime", "status", "--runtime", runtime_id, "--json"],
                 check=True, capture_output=True, text=True, env=env, cwd=work,
             )
             status = json.loads(result.stdout)
-            if not status["verified"] or status["backend"] != backend:
+            expected_backend = "mlx" if runtime_id == "mlx" else backend
+            if not status["verified"] or status["backend"] != expected_backend:
                 raise RuntimeError(f"embedded runtime failed verification: {status}")
             subprocess.run([status["executable"], "--help"], check=True,
                            stdout=subprocess.DEVNULL, env=env, cwd=work, timeout=60)

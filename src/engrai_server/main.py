@@ -32,6 +32,7 @@ from .credentials import CredentialError, CredentialStore
 from .domain.deployments import DeploymentProfile
 from .domain.store import DeploymentStore
 from .engines.llamacpp import validate_extra_arguments
+from .engines.mlx import validate_deployment as validate_mlx_deployment
 from .events import EventLog
 from .image_engine import ImageControlPlane, ImageEngineError
 from .image_profiles import ImageProfileStore
@@ -470,7 +471,8 @@ async def save_profile(profile_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(deployment_input, dict):
             raise ProfileError("Body must contain a deployment")
         model_path = Path(str(body.get("model_path") or ""))
-        if not model_path.is_absolute() or model_path.suffix.lower() != ".gguf":
+        model_format = body.get("format", "gguf")
+        if not model_path.is_absolute() or (model_format == "gguf" and model_path.suffix.lower() != ".gguf"):
             raise ProfileError("Model path must be an absolute .gguf file")
         prompt_input = body.get("prompt")
         prompt = prompt_input if isinstance(prompt_input, dict) else None
@@ -480,10 +482,17 @@ async def save_profile(profile_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "schema_version": 1,
                 "id": profile_id,
                 "model": profile_id,
-                "engine": "llama.cpp",
+                "engine": "mlx-lm" if model_format == "mlx" else "llama.cpp",
             }
         )
-        validate_extra_arguments(deployment.advanced.extra_arguments)
+        if model_format == "mlx":
+            validate_mlx_deployment(deployment)
+            if prompt and prompt.get("template", "metadata") != "metadata":
+                raise ProfileError("MLX uses the tokenizer's metadata chat template")
+        else:
+            if deployment.compute.backend == "mlx":
+                raise ProfileError("The MLX backend requires an MLX model directory")
+            validate_extra_arguments(deployment.advanced.extra_arguments)
         mmproj_path = body.get("mmproj_path")
         if "mmproj_path" not in body:
             # Older clients do not know this field. Only explicit null detaches it.
@@ -499,6 +508,7 @@ async def save_profile(profile_id: str, body: dict[str, Any]) -> dict[str, Any]:
             prompt=prompt,
             notes=str(body.get("notes") or ""),
             mmproj_path=mmproj_path,
+            format=model_format,
         )
         deployments.save(deployment)
         control.invalidate_profile(profile_id)

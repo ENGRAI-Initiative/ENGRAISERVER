@@ -845,6 +845,53 @@ def test_meters_clear_on_sign_out(page: Page) -> None:
 # ── Route editor ──────────────────────────────────────────────────────────
 
 
+def test_mlx_directory_profile_round_trip(page: Page, tmp_path) -> None:
+    from playwright.sync_api import expect
+    from test_mlx import model_directory
+
+    model = model_directory(tmp_path)
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"GGUF")
+    page.route("**/control/discovery/models", lambda route: route.fulfill(json={
+        "models": [
+            {"path": str(model), "filename": model.name, "format": "mlx", "kind": "text"},
+            {"path": str(gguf), "filename": gguf.name, "format": "gguf", "kind": "text"},
+        ],
+        "library": {"model_search_roots": [str(tmp_path)]},
+    }))
+    open_new_profile(page)
+    page.get_by_test_id("model-format").select_option("mlx")
+    expect(page.get_by_test_id("projector-select")).to_have_count(0)
+    expect(page.get_by_test_id("gpu-layers")).to_have_count(0)
+    expect(page.get_by_test_id("context")).to_have_count(0)
+    page.get_by_test_id("route-id").fill("mlx-directory")
+    page.get_by_test_id("model-select").select_option(str(model))
+    with page.expect_response(lambda response: response.url.endswith("/control/profiles/mlx-directory")
+                              and response.request.method == "PUT") as response:
+        page.get_by_role("button", name="Save deployment", exact=True).click()
+    assert response.value.status == 200, response.value.text()
+    assert response.value.json()["profile"]["format"] == "mlx"
+    expect(page.locator("#profile-form")).to_have_count(0)
+    card = page.locator("article.card").filter(has=page.locator("code", has_text="mlx-directory"))
+    card.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.get_by_test_id("model-format")).to_have_value("mlx")
+    expect(page.get_by_test_id("model-select")).to_have_value(str(model))
+    # The same installation can also save a GGUF deployment, restoring the
+    # native controls after editing an MLX profile.
+    page.get_by_test_id("model-format").select_option("gguf")
+    expect(page.get_by_test_id("backend")).to_have_value("auto")
+    expect(page.get_by_test_id("context")).to_have_value("32768")
+    page.get_by_test_id("model-select").select_option(str(gguf))
+    with page.expect_response(lambda response: response.url.endswith("/control/profiles/mlx-directory")
+                              and response.request.method == "PUT") as response:
+        page.get_by_role("button", name="Save deployment", exact=True).click()
+    assert response.value.status == 200, response.value.text()
+    result = response.value.json()
+    assert result["profile"]["format"] == "gguf"
+    saved = next(item for item in result["state"]["models"] if item["id"] == "mlx-directory")
+    assert saved["deployment"]["engine"] == "llama.cpp"
+
+
 @pytest.mark.parametrize("custom", [False, True])
 def test_projector_picker_round_trip_and_detach(page: Page, tmp_path, custom: bool) -> None:
     from playwright.sync_api import expect

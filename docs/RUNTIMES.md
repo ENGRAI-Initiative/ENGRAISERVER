@@ -65,6 +65,7 @@ mutually incompatible vendor toolchains.
 
 | Bundle backend | Hosts | Build switch | External host dependency |
 | --- | --- | --- | --- |
+| `mlx` | macOS Apple Silicon | Frozen MLX-LM worker; see [MLX](MLX.md) | macOS GPU stack |
 | `metal` | macOS Apple Silicon | `GGML_METAL=ON`, embedded Metal library | macOS GPU stack |
 | `cuda` | Linux NVIDIA | `GGML_CUDA=ON`, static CUDA runtime/cuBLAS | compatible NVIDIA driver (`libcuda`) |
 | `rocm` | Linux AMD | `GGML_HIP=ON` | compatible ROCm stack |

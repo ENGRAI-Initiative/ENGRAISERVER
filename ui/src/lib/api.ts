@@ -155,12 +155,13 @@ export const api = {
     body: {
       name: string;
       model_path: string;
+      format?: "gguf" | "mlx";
       mmproj_path?: string | null;
       notes: string;
       prompt: { template: "metadata" | "jinja" | "none"; adapter: string; thinking: boolean };
       deployment: {
         compute: {
-          backend: "auto" | "cuda" | "rocm" | "metal" | "vulkan" | "cpu";
+          backend: "auto" | "cuda" | "rocm" | "metal" | "mlx" | "vulkan" | "cpu";
           devices: number[];
           gpu_layers: "auto" | "all" | number;
           split_mode: "none" | "layer" | "row";

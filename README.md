@@ -25,7 +25,7 @@ An average user shouldn't need to learn machine learning to run local LLMs. So i
 ## Features
 
 1. **Blistering Speed:** A modified, tuned, and tested engine under the hood to ensure even your longest conversations feel snappy.
-2. **For All Hardware:** ENGRAISERVER supports Metal for Apple Silicon, CUDA for modern Nvidia GPUs, and Vulkan across all other processors.
+2. **For All Hardware:** ENGRAISERVER supports Metal with both GGUF and opt-in [MLX text inference](docs/MLX.md) in one Apple Silicon build, CUDA for modern Nvidia GPUs, and Vulkan across all other processors.
 3. **Model Browser:** Download & browse exciting models directly in-app via the Hugging Face community search tool.
 4. **Card Studio:** Create character, group, scenario, and lorebook cards with images to be exported as SillyTavern CardV2-formatted JSON or PNG. See [CARD-STUDIO.md](docs/CARD-STUDIO.md).
 5. **Ledger:** Write down your own dated history once, and every model you route knows it, whichever chat client you use. See [LEDGER.md](docs/LEDGER.md).

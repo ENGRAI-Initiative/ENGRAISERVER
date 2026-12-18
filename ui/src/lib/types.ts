@@ -5,6 +5,7 @@
 export type Phase = "stopped" | "idle" | "starting" | "ready" | "stopping" | string;
 
 export interface Engine {
+  backend?: string;
   reachable: boolean;
   owned: boolean;
   pid: number | null;
@@ -32,6 +33,7 @@ export interface RuntimeState {
 }
 
 export interface ModelProfile {
+  format?: "gguf" | "mlx";
   id: string;
   filename: string;
   name: string;
@@ -61,10 +63,10 @@ export interface DeploymentProfile {
   schema_version: 1;
   id: string;
   model: string;
-  engine: "llama.cpp" | "stable-diffusion.cpp";
+  engine: "llama.cpp" | "mlx-lm" | "stable-diffusion.cpp";
   engine_version: string | null;
   compute: {
-    backend: "auto" | "cuda" | "rocm" | "metal" | "vulkan" | "cpu";
+    backend: "auto" | "cuda" | "rocm" | "metal" | "mlx" | "vulkan" | "cpu";
     devices: number[];
     gpu_layers: "auto" | "all" | number;
     split_mode: "none" | "layer" | "row";

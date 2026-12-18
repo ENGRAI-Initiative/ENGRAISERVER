@@ -133,6 +133,15 @@ def test_selects_platform_archive(installation, system, arch, apple_arm, target)
     assert f"/download/v0.1.0/engrai-server-{target}.tar.gz" in Path(env["TEST_URLS"]).read_text()
 
 
+def test_mlx_is_selected_per_model_not_as_a_separate_download(installation):
+    _, _, env = installation
+    env.update(TEST_SYSTEM="Darwin", TEST_ARCH="arm64", TEST_APPLE_ARM="1")
+    result = run_installer(env, "--backend", "mlx", "--no-modify-path")
+    assert result.returncode != 0
+    assert "unknown backend: mlx" in result.stderr
+    assert not Path(env["TEST_URLS"]).exists()
+
+
 @pytest.mark.skipif(not os.environ.get("ENGRAI_TEST_CLI_BUNDLE"), reason="build a complete CLI archive first")
 def test_real_bundle_installs_and_reinstalls_without_toolchain(installation):
     root, home, env = installation
