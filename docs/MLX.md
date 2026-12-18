@@ -74,6 +74,13 @@ payload file is checksummed. The MLX runtime includes source provenance,
 dependency versions and license notices. The relocated standalone CLI must
 verify all three runtimes and run each worker's `--help`.
 
+The MLX builder explicitly copies `mlx/lib/mlx.metallib` from the pinned
+`mlx-metal` wheel beside every bundled `libmlx.dylib` before generating the
+checksum manifest. MLX resolves this shader relative to the loaded dylib;
+collecting Python package data alone does not guarantee the frozen layout.
+The worker's `--help` smoke check runs from an empty working directory without
+the build environment's Python or dynamic-library search paths.
+
 Run model-loading and streaming qualification on that Mac:
 
 ```sh

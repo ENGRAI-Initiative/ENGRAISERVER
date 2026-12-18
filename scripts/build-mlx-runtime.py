@@ -29,8 +29,25 @@ def validate_build_environment(lock: dict) -> None:
     origin = json.loads(installed.read_text("direct_url.json") or "{}")
     if origin.get("vcs_info", {}).get("commit_id") != lock["kernel"]["commit"]:
         raise ValueError("Install mlx-lm from the Git commit in runtime/mlx-lm.lock.json")
-    if installed.version != "0.32.2" or version("mlx") != "0.32.2":
-        raise ValueError("This recipe requires mlx-lm 0.32.2 and mlx 0.32.2")
+    if any(value != "0.32.2" for value in (installed.version, version("mlx"), version("mlx-metal"))):
+        raise ValueError("This recipe requires mlx-lm, mlx and mlx-metal 0.32.2")
+
+
+def collect_metal_library(worker: Path) -> None:
+    """Preserve MLX's dylib-relative shader lookup after PyInstaller relocation."""
+    # mlx-metal owns this data file, not the mlx Python distribution. Do not
+    # import mlx.core to discover it: that would initialize Metal on the host.
+    source = Path(distribution("mlx-metal").locate_file("mlx/lib/mlx.metallib"))
+    if not source.is_file() or source.stat().st_size == 0:
+        raise RuntimeError(f"mlx-metal is missing its compiled shader library: {source}")
+    libraries = sorted(worker.rglob("libmlx.dylib"))
+    if not libraries:
+        raise RuntimeError(f"PyInstaller did not collect libmlx.dylib under {worker}")
+    # MLX uses dladdr to find its loaded library, then opens mlx.metallib in
+    # that same directory. PyInstaller may collect the dylib at _internal/
+    # instead of mlx/lib/, or keep both paths. Cover every collected copy.
+    for library in libraries:
+        shutil.copy2(source, library.with_name("mlx.metallib"))
 
 
 def main() -> int:
@@ -55,6 +72,7 @@ def main() -> int:
         # Runtime manifests deliberately forbid symlinks. Dereference the
         # frozen app's library links while copying into its final layout.
         shutil.copytree(work / "dist/engrai-text-worker", bundle / "bin", symlinks=False)
+        collect_metal_library(bundle / "bin")
         provenance = bundle / "provenance"
         provenance.mkdir()
         shutil.copy2(lock_path, provenance / lock_path.name)
@@ -86,7 +104,14 @@ def main() -> int:
         }
         (bundle / "engrai-runtime.json").write_text(json.dumps(manifest, indent=2) + "\n")
         _, executable = verify_bundle(bundle)
-        subprocess.run([str(executable), "--help"], check=True, cwd=work, timeout=60)
+        smoke_dir = work / "empty working directory"
+        smoke_dir.mkdir()
+        smoke_home = work / "empty-home"
+        smoke_home.mkdir()
+        subprocess.run(
+            [str(executable), "--help"], check=True, cwd=smoke_dir, timeout=60,
+            env={"HOME": str(smoke_home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        )
         args.output_dir.mkdir(parents=True, exist_ok=True)
         archive = args.output_dir / f"{lock['runtime_id']}-{lock['runtime_version']}-macos-aarch64-mlx.tar.gz"
         with tarfile.open(archive, "w:gz") as handle:
