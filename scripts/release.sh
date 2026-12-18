@@ -4,7 +4,7 @@
 #   2. Run ./scripts/release.sh to copy it into every file that needs it.
 #   3. Commit and push to master. GitHub builds, tests, tags, and publishes it.
 # Pushing without changing VERSION builds and tests, but releases nothing.
-VERSION=1.1.0
+VERSION=1.2.0
 
 set -eu
 cd "$(dirname "$0")/.."

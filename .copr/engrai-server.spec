@@ -7,7 +7,7 @@
 %global release_url https://github.com/va-desai-dev/ENGRAISERVER/releases/download/v%{version}
 
 Name:           engrai-server
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Local AI inference server for text, embeddings, and image generation
 
@@ -56,5 +56,5 @@ ln -s %{_libdir}/%{name}/engrai-server %{buildroot}%{_bindir}/engrai-server
 %{_libdir}/%{name}
 
 %changelog
-* Sun Dec 13 2026 Vedant Desai <dev@engrai.app> - 1.1.0-1
-- Initial RPM package release for Fedora
+* Fri Dec 18 2026 Vedant Desai <dev@engrai.app> - 1.2.0-1
+- MLX support for macOS
