@@ -39,8 +39,8 @@ def positive_int(value: str) -> int:
 
 def add_client_commands(subparsers: Any, add_shared: Any) -> None:
     for name, help_text in (
-        ("pull", "download a Hugging Face GGUF model and save a profile, without loading it"),
-        ("run", "download a Hugging Face GGUF model if needed, load it, and chat"),
+        ("pull", "download a Hugging Face GGUF or MLX model and save a profile, without loading it"),
+        ("run", "download a Hugging Face GGUF or MLX model if needed, load it, and chat"),
         ("load", "load a text profile on the running gateway"),
         ("unload", "unload the gateway's active text profile"),
         ("chat", "chat with a text profile using terminal-local history"),
@@ -49,13 +49,17 @@ def add_client_commands(subparsers: Any, add_shared: Any) -> None:
         if name in {"pull", "run"}:
             parser.add_argument(
                 "model", metavar="MODEL",
-                help="Hugging Face owner/repo[:QUANT or :FILENAME]"
+                help="Hugging Face owner/repo[:QUANT, :FILENAME, or :VARIANT]"
                 + (", or a saved text route ID" if name == "run" else ""),
             )
             parser.add_argument("--name", help="route ID for a newly created profile")
             parser.add_argument(
+                "--format", choices=("gguf", "mlx"), default="gguf",
+                help="model format to download (default: gguf; MLX inference requires Apple Silicon)",
+            )
+            parser.add_argument(
                 "--context", type=positive_int,
-                help="context window in tokens for a newly created profile (default: 8192)",
+                help="context window in tokens for a new GGUF profile (default: 8192)",
             )
             if name == "run":
                 parser.add_argument(

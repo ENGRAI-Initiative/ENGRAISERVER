@@ -75,7 +75,19 @@ To take the steps separately, or to serve the model without opening a chat:
 
 `pull` prints the profile ID to use with `load` and `chat`.
 
-New profiles use an 8192-token context; pass `--context` to change it or `--name`
+To download an MLX model, add `--format mlx` to `pull` or `run`:
+
+```sh
+engrai-server pull mlx-community/Qwen3-0.6B-4bit --format mlx
+engrai-server run mlx-community/Qwen3-0.6B-4bit --format mlx --no-chat
+```
+
+MLX downloads include the weights, configuration, tokenizer, and chat templates
+and save a directory-based MLX profile. In the UI, select **MLX** in the
+**Download Models** format selector. Inference requires the Apple Silicon
+bundle; MLX uses native model context and does not accept `--context`.
+
+New GGUF profiles use an 8192-token context; pass `--context` to change it or `--name`
 to choose the profile ID. Models are set up for text only; attach a vision
 projector in the web interface. From another machine, `pull` needs the
 administrator credential described below, and `run` also needs the API key

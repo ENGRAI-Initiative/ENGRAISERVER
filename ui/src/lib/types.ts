@@ -265,11 +265,15 @@ export interface HubModel {
   downloads: number;
 }
 
+export type HubModelFormat = "gguf" | "mlx";
+
 export interface HubVariants {
   repo_id: string;
   commit_hash: string;
+  format: HubModelFormat;
   variants: {
     id: string;
+    model_path?: string;
     quantization: string;
     files: string[];
     bytes_total: number | null;

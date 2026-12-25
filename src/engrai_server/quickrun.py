@@ -69,7 +69,7 @@ def choose_variant(variants: list[dict[str, Any]], tag: str | None) -> dict[str,
         else "This repository needs an explicit variant"
     )
     listing = "\n".join(f"  {item['id']}  ({item['quantization']})" for item in matches or models)
-    raise ClientError(f"{problem}. Add :QUANT or :FILENAME from:\n{listing or '  (no complete GGUF models)'}")
+    raise ClientError(f"{problem}. Add :QUANT, :FILENAME, or :VARIANT from:\n{listing or '  (no complete models)'}")
 
 
 def profile_id(repo: str, variant: dict[str, Any]) -> str:
@@ -77,7 +77,8 @@ def profile_id(repo: str, variant: dict[str, Any]) -> str:
     label = variant["quantization"]
     if label == "Unspecified":
         label = PurePosixPath(variant["id"]).stem
-    return re.sub(r"[^A-Za-z0-9._-]+", "-", f"{base}-{label}").lstrip("._-")[:128]
+    suffix = "-mlx" if "model_path" in variant else ""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", f"{base}-{label}{suffix}").lstrip("._-")[:128]
 
 
 def _pull(client: httpx.Client, headers: dict[str, str], repo: str, commit: str, files: list[str]) -> str:
@@ -115,10 +116,15 @@ def ensure_profile(client: httpx.Client, args: argparse.Namespace) -> str:
     """Return a saved profile for args.model, downloading and creating it if needed."""
     headers = bearer(args.admin_token, "ENGRAI_ADMIN_TOKEN")
     repo, tag = parse_reference(args.model)
-    found = json_object(client.get("control/model-browser/variants", headers=headers, params={"repo": repo}))
+    format = args.format
+    if format == "mlx" and args.context is not None:
+        raise ClientError("--context applies to GGUF models. MLX uses the model's native context.")
+    found = json_object(client.get("control/model-browser/variants", headers=headers,
+                                   params={"repo": repo, "format": format}))
     repo = found["repo_id"]
     variant = choose_variant(found["variants"], tag)
     files = variant["files"]
+    relative = variant["model_path"] if format == "mlx" else files[0]
     name = args.name or profile_id(repo, variant)
     path = f"control/profiles/{quote(name, safe='')}"
 
@@ -127,27 +133,32 @@ def ensure_profile(client: httpx.Client, args: argparse.Namespace) -> str:
         # An existing profile may carry the owner's tuning, so it is only ever
         # reused, never rewritten, and never repointed at a different model.
         existing = json_object(response)["profile"]
-        location = str(existing["model_path"])
-        if f"/models--{repo.replace('/', '--')}/" not in location or not location.endswith(f"/{files[0]}"):
+        location = str(existing["model_path"]).rstrip("/")
+        _, marker, cached = location.partition(f"/models--{repo.replace('/', '--')}/snapshots/")
+        commit, _, saved_relative = cached.partition("/")
+        if (not marker or not commit or (saved_relative or ".") != relative
+                or existing.get("format", "gguf") != format):
             raise ClientError(f"Profile {name!r} already exists for another model. Pass --name to choose a new ID.")
         if existing["routable"]:
             if args.context:
                 print(f"Using saved profile {name}; --context applies only to new profiles.", file=sys.stderr)
             return name
-        _pull(client, headers, repo, PurePosixPath(location.removesuffix(f"/{files[0]}")).name, files)
+        _pull(client, headers, repo, commit, files)
         return name
 
     snapshot = _pull(client, headers, repo, found["commit_hash"], files)
     json_object(client.put(path, headers=headers, json={
         "name": name,
-        "model_path": f"{snapshot}/{files[0]}",
+        "model_path": str(PurePosixPath(snapshot) / relative),
+        "format": format,
         "mmproj_path": None,
-        "notes": f"Created by engrai-server run from {repo}",
+        "notes": f"Created by engrai-server {args.command} from {repo}",
         # The web UI's new-profile defaults, with a smaller context so a first
         # run fits more machines.
-        "prompt": {"template": "jinja", "adapter": "auto", "thinking": True},
+        "prompt": {"template": "metadata" if format == "mlx" else "jinja", "adapter": "auto", "thinking": True},
         "deployment": {
-            "memory": {"context": args.context or DEFAULT_CONTEXT},
+            **({"engine": "mlx-lm", "compute": {"backend": "mlx"}} if format == "mlx" else {}),
+            **({"memory": {"context": args.context or DEFAULT_CONTEXT}} if format == "gguf" else {}),
             "generation": {"default_tokens": 2048, "reasoning_effort": "low"},
         },
     }))

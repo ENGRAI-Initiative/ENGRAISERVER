@@ -68,7 +68,7 @@ require_api_key, require_admin, require_display = build_dependencies(
 )
 login_throttle = LoginThrottle()
 metrics = MetricsCollector()
-model_browser = ModelBrowser()
+model_browser = ModelBrowser(cache_dir=settings.model_download_dir)
 events = EventLog()
 preferences = PreferenceStore(
     settings.preferences_path,
@@ -554,9 +554,9 @@ async def model_pull_status() -> dict[str, Any]:
     return model_downloads.status()
 
 
-async def browse_hub(method: Any, value: str) -> dict[str, Any]:
+async def browse_hub(method: Any, value: str, format: str = "gguf") -> dict[str, Any]:
     try:
-        return await asyncio.wait_for(asyncio.to_thread(method, value), timeout=25)
+        return await asyncio.wait_for(asyncio.to_thread(method, value, format=format), timeout=25)
     except HfHubHTTPError as exc:
         status = exc.response.status_code if exc.response is not None else 502
         if status in {401, 403, 404}:
@@ -571,13 +571,19 @@ async def browse_hub(method: Any, value: str) -> dict[str, Any]:
 
 
 @app.get("/control/model-browser/search", dependencies=[Depends(require_admin)])
-async def search_hub_models(q: str = Query(min_length=1, max_length=200)) -> dict[str, Any]:
-    return await browse_hub(model_browser.search, q)
+async def search_hub_models(
+    q: str = Query(min_length=1, max_length=200),
+    format: str = Query(default="gguf", pattern="^(gguf|mlx)$"),
+) -> dict[str, Any]:
+    return await browse_hub(model_browser.search, q, format)
 
 
 @app.get("/control/model-browser/variants", dependencies=[Depends(require_admin)])
-async def hub_model_variants(repo: str = Query(min_length=3, max_length=200)) -> dict[str, Any]:
-    return await browse_hub(model_browser.variants, repo)
+async def hub_model_variants(
+    repo: str = Query(min_length=3, max_length=200),
+    format: str = Query(default="gguf", pattern="^(gguf|mlx)$"),
+) -> dict[str, Any]:
+    return await browse_hub(model_browser.variants, repo, format)
 
 
 @app.post("/control/model-pulls/preview", dependencies=[Depends(require_admin)])

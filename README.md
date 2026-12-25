@@ -79,8 +79,9 @@ Optionally, you may wish to implement the following quickstart configuration com
 | Command | Purpose | Usage |
 | --- | --- | --- |
 | `serve` | Default launch command | `engrai-server serve` |
-| `pull` | Download a Hugging Face GGUF model and save a profile, without loading it (while the server is running) | `engrai-server pull unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
-| `run` | Download, load, and chat with a Hugging Face GGUF model (while the server is running) | `engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
+| `pull` | Download a Hugging Face GGUF or MLX model and save a profile, without loading it (while the server is running) | `engrai-server pull unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
+| `pull --format mlx` | Download an MLX model directory and save an MLX profile | `engrai-server pull mlx-community/Qwen3-0.6B-4bit --format mlx` |
+| `run` | Download, load, and chat with a Hugging Face GGUF or MLX model; add `--format mlx` for MLX (while the server is running) | `engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M` |
 | `run --no-chat` | Same as `run`, but serve the model without opening a chat | `engrai-server run unsloth/Qwen3-0.6B-GGUF:Q4_K_M --no-chat` |
 | `init` | Create the configuration, settings, and cache directories | `engrai-server init` |
 | `config` | Access and change settings | `engrai-server config` |

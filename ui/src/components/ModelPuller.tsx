@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
-import type { HubModel, HubVariants, ModelPullBody, ModelPullPreview, ModelPullStatus } from "../lib/types";
+import type { HubModel, HubModelFormat, HubVariants, ModelPullBody, ModelPullPreview, ModelPullStatus } from "../lib/types";
 import { Button, ErrorNote, Field, StatusDot } from "./primitives";
+
+// Repository paths are relative, so this cannot collide with a model directory.
+const ALL_VARIANTS = "/all";
 
 function patterns(value: string): string[] {
   return value.split(/[\n,]+/).map((item) => item.trim()).filter(Boolean);
@@ -16,6 +19,7 @@ function bytes(value: number): string {
 
 export function ModelPuller() {
   const [advanced, setAdvanced] = useState(false);
+  const [format, setFormat] = useState<HubModelFormat>("gguf");
   const [query, setQuery] = useState("");
   const [models, setModels] = useState<HubModel[] | null>(null);
   const [catalog, setCatalog] = useState<HubVariants | null>(null);
@@ -48,7 +52,7 @@ export function ModelPuller() {
   }, [refresh, status?.active?.id]);
 
   const chosen = catalog?.variants.filter((variant) => variant.complete &&
-    (selection === "all" || variant.id === selection)) ?? [];
+    (selection === ALL_VARIANTS || variant.id === selection)) ?? [];
   const selectedBytes = chosen.some((variant) => variant.bytes_total === null)
     ? null : chosen.reduce((sum, variant) => sum + (variant.bytes_total ?? 0), 0);
   const body = useMemo<ModelPullBody>(() => advanced ? ({
@@ -61,11 +65,11 @@ export function ModelPuller() {
     repo_id: catalog?.repo_id ?? "",
     revision: catalog?.commit_hash ?? "",
     filenames: catalog?.variants.filter((variant) => variant.complete &&
-      (selection === "all" || variant.id === selection)).flatMap((variant) => variant.files) ?? [],
-    allow_patterns: ["*.gguf"],
+      (selection === ALL_VARIANTS || variant.id === selection)).flatMap((variant) => variant.files) ?? [],
+    allow_patterns: format === "mlx" ? ["*.safetensors", "*.json", "*.model", "*.txt", "*.jinja", "*.tiktoken", "*.vocab"] : ["*.gguf"],
     ignore_patterns: [],
     force_download: false,
-  }), [advanced, repo, revision, includes, excludes, catalog, selection]);
+  }), [advanced, repo, revision, includes, excludes, catalog, selection, format]);
 
   function invalidate() {
     generation.current += 1;
@@ -91,7 +95,7 @@ export function ModelPuller() {
     setSelection("");
     setSearching(true);
     try {
-      const result = await api.searchHubModels(query.trim());
+      const result = await api.searchHubModels(query.trim(), format);
       if (generation.current === current) setModels(result.models);
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "Search Failed");
@@ -110,8 +114,14 @@ export function ModelPuller() {
     setSelection("");
     setLoadingVariants(true);
     try {
-      const result = await api.hubVariants(id);
-      if (generation.current === current) setCatalog(result);
+      const result = await api.hubVariants(id, format);
+      if (generation.current === current) {
+        setCatalog(result);
+        const only = result.variants[0];
+        if (format === "mlx" && result.variants.length === 1 && only?.complete) {
+          setSelection(only.id);
+        }
+      }
     } catch (cause) {
       if (generation.current === current) setError(cause instanceof Error ? cause.message : "Could not list quantizations");
     } finally {
@@ -179,7 +189,7 @@ export function ModelPuller() {
 
       <button type="button" className="pull-mode" disabled={starting}
         onClick={() => { invalidate(); setAdvanced(!advanced); setModels(null); }}>
-        {advanced ? "Back to GGUF browser" : "Advanced: repository and file filters"}
+        {advanced ? `Back to ${format.toUpperCase()} browser` : "Advanced: repository and file filters"}
       </button>
       <form className="pull-form" onSubmit={advanced ? inspect : search}>
         {advanced ? <>
@@ -217,8 +227,19 @@ export function ModelPuller() {
           />
         </Field>
         </> : <>
+          <Field label="Model format" hint={format === "mlx" ? "MLX text inference requires an Apple Silicon Mac." : "GGUF models use llama.cpp."}>
+            <select value={format} data-testid="hub-format" disabled={starting}
+              onChange={(event) => {
+                const next = event.target.value as HubModelFormat;
+                invalidate(); setFormat(next); setModels(null); setCatalog(null); setSelection("");
+                setIncludes(next === "mlx" ? "*.safetensors, *.json, *.model, *.txt, *.jinja, *.tiktoken, *.vocab" : "*.gguf");
+              }}>
+              <option value="gguf">GGUF</option>
+              <option value="mlx">MLX</option>
+            </select>
+          </Field>
           <div className="pull-search">
-            <Field label="Find a GGUF model" hint="Search by name, or paste a Hugging Face model page.">
+            <Field label={`Find ${format === "mlx" ? "an MLX" : "a GGUF"} model`} hint="Search by name, or paste a Hugging Face model page.">
               <input value={query} required maxLength={200} data-testid="hub-search" disabled={starting}
                 placeholder="Search models…" onChange={(event) => {
                   changed(setQuery, event.target.value);
@@ -226,31 +247,33 @@ export function ModelPuller() {
                 }} />
             </Field>
             <Button type="submit" busy={searching} disabled={!query.trim() || starting}>Search</Button>
-            {models !== null && <ul className="pull-results" aria-label="GGUF repositories">
+            {models !== null && <ul className="pull-results" aria-label={`${format.toUpperCase()} repositories`}>
               {models.map((model) => <li key={model.repo_id}>
                 <button type="button" onClick={() => { void chooseRepo(model.repo_id); }}>
                   <span>{model.repo_id}</span>
                   <small>{model.downloads.toLocaleString()} downloads</small>
                 </button>
               </li>)}
-              {models.length === 0 && <li>No GGUF repositories found. Try another name or paste a model page.</li>}
+              {models.length === 0 && <li>No {format.toUpperCase()} repositories found. Try another name or paste a model page.</li>}
             </ul>}
           </div>
-          <Field label="Quantization / variant" hint={loadingVariants ? "Loading available files…" : "Choose one variant; split files are grouped automatically."}>
+          <Field label="Quantization / variant" hint={loadingVariants ? "Loading available files…" : format === "mlx" ? "Each variant includes its weights, configuration, and tokenizer." : "Choose one variant; split files are grouped automatically."}>
             <select value={selection} data-testid="hub-quant" disabled={!catalog || starting}
               onChange={(event) => changed(setSelection, event.target.value)}>
               <option value="">{catalog ? "Select a quantization…" : "Choose a model repository first"}</option>
               {catalog?.variants.map((variant) => <option key={variant.id} value={variant.id} disabled={!variant.complete}>
                 {variant.quantization} · {variant.bytes_total === null ? "Size unknown" : bytes(variant.bytes_total)} · {variant.id}
-                {!variant.complete ? " (incomplete shards)" : ""}
+                {!variant.complete ? " (incomplete model files)" : ""}
               </option>)}
-              {catalog?.variants.some((variant) => variant.complete) && <option value="all">Download all variants (large download)</option>}
+              {catalog?.variants.some((variant) => variant.complete) && <option value={ALL_VARIANTS}>Download all variants (large download)</option>}
             </select>
           </Field>
           <div className="pull-selection" aria-live="polite">
-            {catalog && <p>{catalog.repo_id} · GGUF files only. Runtime compatibility is not verified; auxiliary projectors are excluded.</p>}
+            {catalog && <p>{catalog.repo_id} · {format === "mlx"
+              ? "MLX model directory. Runtime compatibility is not verified. After downloading, choose MLX in New Profile and select the downloaded directory."
+              : "GGUF files only. Runtime compatibility is not verified; auxiliary projectors are excluded."}</p>}
             {selection && <p>{chosen.length} variant{chosen.length === 1 ? "" : "s"} · {body.filenames?.length} files · {selectedBytes === null ? "Size unknown — check preview" : bytes(selectedBytes)}</p>}
-            {selection === "all" && <p className="pull-warning">This downloads every complete model variant, not just one quantization. Review the total size before confirming.</p>}
+            {selection === ALL_VARIANTS && <p className="pull-warning">This downloads every complete model variant, not just one quantization. Review the total size before confirming.</p>}
           </div>
         </>}
         <div className="pull-actions">

@@ -18,6 +18,27 @@ including `config.json`, `tokenizer_config.json`, the tokenizer and every
 `.safetensors` shard. Enter its absolute path or add its parent to the search
 directories. Hugging Face snapshot directories with cache symlinks work.
 
+To download from Hugging Face in the UI, choose **MLX** under **Download
+Models → Model format**, search by name or paste a repository URL, and review
+the download. Each MLX variant is a complete model directory: weights,
+configuration, tokenizer files, and chat templates. Repositories containing
+separate self-contained model subdirectories offer those as separate variants.
+After the download completes, select the directory in a new MLX profile.
+
+The CLI can download and save the profile, or also load it and start a chat:
+
+```sh
+engrai-server pull mlx-community/Qwen3-0.6B-4bit --format mlx
+engrai-server run mlx-community/Qwen3-0.6B-4bit --format mlx
+```
+
+GGUF remains the default for `pull` and `run`. MLX profiles use the tokenizer's
+chat template and native model context; `--context` applies only to GGUF.
+For repositories with multiple variants, append `:VARIANT` using the directory
+name or quantization shown by the CLI. Downloads are pinned to the inspected
+commit, include all weight shards, and appear in the shared model library.
+Hub discovery checks file completeness, not architecture support in MLX-LM.
+
 Save GGUF and MLX profiles together and load either through the UI or its
 model ID in `/v1/chat/completions` or `/v1/completions`. The model format selects
 the worker automatically. Switching formats stops the previous text worker
@@ -41,9 +62,8 @@ engrai-server runtime status --runtime mlx
 engrai-server runtime status --runtime image
 ```
 
-This initial MLX integration supports local text inference. The model browser
-and CLI `pull`/`run` shortcuts still select GGUF files; download MLX model
-directories separately. GGUF projectors, multimodal input, llama.cpp launch
+This MLX integration supports local text inference. GGUF projectors,
+multimodal input, llama.cpp launch
 arguments and its context/device/cache controls are not supported by the MLX
 worker. MLX manages unified memory and native prompt caching. GGUF profiles
 retain their existing controls and supported multimodal features.

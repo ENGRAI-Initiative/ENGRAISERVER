@@ -235,7 +235,7 @@ def test_gguf_browser_selects_exact_variant_and_all_is_opt_in(page: Page, width:
     assert previews[-1]["filenames"] == q4
     assert previews[-1]["revision"] == sha
     assert not downloads
-    quant.select_option("all")
+    quant.select_option("/all")
     expect(panel.get_by_test_id("pull-preview")).to_have_count(0)
     expect(panel.locator(".pull-warning")).to_be_visible()
     panel.get_by_role("button", name="Review download").click()
@@ -1076,3 +1076,84 @@ def test_no_notice_when_the_build_matches(page: Page) -> None:
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     page.wait_for_timeout(1500)
     assert page.locator(".update-bar").count() == 0
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_mlx_browser_downloads_complete_model_and_format_change_clears_selection(page: Page, width: int):
+    from urllib.parse import parse_qs, urlsplit
+    from playwright.sync_api import expect
+
+    page.set_viewport_size({"width": width, "height": 900})
+    repo, commit = "mlx-community/demo-4bit", "d" * 40
+    files = ["config.json", "tokenizer_config.json", "tokenizer.json", "chat_template.jinja",
+             "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+    queries, previews, downloads = [], [], []
+    def search(route):
+        queries.append(parse_qs(urlsplit(route.request.url).query))
+        route.fulfill(json={"models": [{"repo_id": repo, "downloads": 10}]})
+    def variants(route):
+        queries.append(parse_qs(urlsplit(route.request.url).query))
+        route.fulfill(json={"repo_id": repo, "commit_hash": commit, "format": "mlx", "variants": [
+            {"id": "mlx", "model_path": ".", "quantization": "4-bit", "files": files,
+             "bytes_total": 600, "complete": True},
+        ]})
+    def preview(route):
+        previews.append(route.request.post_data_json)
+        route.fulfill(json={
+            "repo_id": repo, "requested_revision": commit, "commit_hash": commit,
+            "files": [{"filename": name, "size": 100, "cached": False, "will_download": True} for name in files],
+            "files_total": len(files), "bytes_total": 600, "bytes_to_download": 600,
+            "free_bytes": 10000, "destination": "/tmp/test-hub",
+        })
+    def pulls(route):
+        if route.request.method == "POST":
+            downloads.append(route.request.post_data_json)
+            route.fulfill(json={"task": {"id": "test"}})
+        else:
+            route.fulfill(json={"destination": "/tmp/test-hub", "authenticated": False, "active": None, "tasks": []})
+    page.route("**/control/model-browser/search?*", search)
+    page.route("**/control/model-browser/variants?*", variants)
+    page.route("**/control/model-pulls/preview", preview)
+    page.route("**/control/model-pulls", pulls)
+    sign_in(page)
+    panel = page.get_by_test_id("model-puller")
+    expect(panel.get_by_test_id("hub-format")).to_have_value("gguf")
+    panel.get_by_test_id("hub-format").select_option("mlx")
+    panel.get_by_test_id("hub-search").fill("demo")
+    panel.get_by_role("button", name="Search", exact=True).click()
+    panel.get_by_role("button", name=repo).click()
+    expect(panel.get_by_test_id("hub-quant")).to_have_value("mlx")
+    assert all(query["format"] == ["mlx"] for query in queries)
+    panel.get_by_role("button", name="Review download").click()
+    expect(panel.get_by_test_id("pull-preview")).to_be_visible()
+    assert previews[-1]["filenames"] == files
+    assert previews[-1]["revision"] == commit
+    panel.get_by_role("button", name="Confirm download").click()
+    expect(panel.get_by_test_id("pull-preview")).to_have_count(0)
+    assert downloads[-1]["filenames"] == files
+    assert downloads[-1]["revision"] == commit
+    panel.get_by_role("button", name="Review download").click()
+    expect(panel.get_by_test_id("pull-preview")).to_be_visible()
+    panel.get_by_test_id("hub-format").select_option("gguf")
+    expect(panel.get_by_test_id("pull-preview")).to_have_count(0)
+    expect(panel.get_by_test_id("hub-quant")).to_be_disabled()
+    expect(panel.get_by_role("button", name="Review download")).to_be_disabled()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_format_switch_discards_pending_hub_response(page: Page):
+    from playwright.sync_api import expect
+
+    pending = []
+    page.route("**/control/model-browser/search?*", lambda route: pending.append(route))
+    sign_in(page)
+    panel = page.get_by_test_id("model-puller")
+    panel.get_by_test_id("hub-search").fill("old gguf")
+    with page.expect_request("**/control/model-browser/search?*"):
+        panel.get_by_role("button", name="Search", exact=True).click()
+    panel.get_by_test_id("hub-format").select_option("mlx")
+    pending[0].fulfill(json={"models": [{"repo_id": "old/gguf", "downloads": 1}]})
+    page.wait_for_timeout(100)
+    expect(panel.locator(".pull-results")).to_have_count(0)
+    expect(panel.get_by_test_id("hub-quant")).to_be_disabled()
+    expect(panel.get_by_role("button", name="Search", exact=True)).to_be_enabled()

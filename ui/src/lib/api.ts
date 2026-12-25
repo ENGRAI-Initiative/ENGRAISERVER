@@ -1,7 +1,7 @@
 import type {
   ApiKey, DiscoveredImageFile, DiscoveredModel, ImageModelProfile, LedgerEntry, LedgerPreview,
   LedgerSettings, LedgerState, Library, Metrics, ModelProfile,
-  ModelPullBody, ModelPullPreview, ModelPullStatus, ModelPullTask, HubModel, HubVariants,
+  ModelPullBody, ModelPullPreview, ModelPullStatus, ModelPullTask, HubModel, HubVariants, HubModelFormat,
   PreflightReport, Profile, Session, Snapshot,
 } from "./types";
 
@@ -221,10 +221,10 @@ export const api = {
     ),
   modelPulls: () =>
     request<ModelPullStatus>("GET", "/control/model-pulls"),
-  searchHubModels: (query: string) =>
-    request<{ models: HubModel[] }>("GET", `/control/model-browser/search?q=${encodeURIComponent(query)}`),
-  hubVariants: (repo: string) =>
-    request<HubVariants>("GET", `/control/model-browser/variants?repo=${encodeURIComponent(repo)}`),
+  searchHubModels: (query: string, format: HubModelFormat = "gguf") =>
+    request<{ models: HubModel[] }>("GET", `/control/model-browser/search?q=${encodeURIComponent(query)}&format=${format}`),
+  hubVariants: (repo: string, format: HubModelFormat = "gguf") =>
+    request<HubVariants>("GET", `/control/model-browser/variants?repo=${encodeURIComponent(repo)}&format=${format}`),
   previewModelPull: (body: ModelPullBody) =>
     request<ModelPullPreview>("POST", "/control/model-pulls/preview", body),
   startModelPull: (body: ModelPullBody) =>
